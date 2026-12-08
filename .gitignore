@@ -1,0 +1,12 @@
+# build output
+backend/target/
+ios/build/
+ios/TechShop.xcodeproj/xcuserdata/
+ios/TechShop.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/
+# local files
+.DS_Store
+.idea/
+*.iml
+.vscode/
+.env
