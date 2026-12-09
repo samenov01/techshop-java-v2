@@ -2,7 +2,7 @@
 // (CustomerForms.tsx, AccountScreens.tsx, screens/AfterSales.tsx).
 import { get, post, put, del, token } from '../api.js';
 import { t, money, dateLabel, localName, language } from '../i18n.js';
-import { h, fill, frag, icon, button, chip, panel, section, title, muted, strong, productImage, field, empty, status, sheet,
+import { h, fill, frag, icon, button, iconButton, chip, panel, section, title, muted, strong, productImage, field, empty, status, sheet,
   confirmSheet, toast } from '../ui.js';
 import { shop, open, root, back, run, isAdmin, cityName, changeLanguage, refreshCounters, showError, render } from '../shop.js';
 import { formatAddress, addressEditor, value } from './orders.js';
@@ -10,6 +10,9 @@ import { formatAddress, addressEditor, value } from './orders.js';
 const label = (prefix, code) => t(prefix + code);
 const choices = (values, current, onPick, prefix = '') =>
   h('div', { class: 'wrap' }, values.map(v => chip(prefix ? label(prefix, v) : t(v), v === current, () => onPick(v))));
+const filters = (values, current, onPick, prefix = '') =>
+  h('div', { class: 'rail chips', role: 'group' }, values.map(v => chip(prefix ? label(prefix, v) : t(v), v === current, () => onPick(v))));
+const plain = text => String(text).replace(/,\s*[₸%]$|\s*\([₸%]\)$/, '');
 
 // ---------------------------------------------------------------- sign in / sign up
 
@@ -42,15 +45,19 @@ export function signIn(route) {
         submit.disabled = false;
       }
     });
-    fill(wrap, 
-      title(t(signup ? 'signUp' : 'signIn')),
+    const demo = (login, pass) => h('button', { type: 'button', class: 'list-row', onclick: () => {
+      email.input.value = login;
+      password.input.value = pass;
+      submit.focus();
+    } }, icon('person-circle-outline', 24, 'var(--leaf)'), h('div', { class: 'grow' }, strong(login), muted(pass)), icon('arrow-forward', 18, 'var(--muted)'));
+    fill(wrap,
+      title(t('account')),
       panel(
-        muted(t('serverAuth') !== 'serverAuth' ? t('serverAuth') : t('localAuth')),
-        h('div', { class: 'wrap' }, chip(t('signIn'), !signup, () => { signup = false; draw(); }), chip(t('signUp'), signup, () => { signup = true; draw(); })),
+        h('div', { class: 'wrap', role: 'tablist' }, chip(t('signIn'), !signup, () => { signup = false; draw(); }), chip(t('signUp'), signup, () => { signup = true; draw(); })),
+        muted(t(signup ? 'signUpHint' : 'signInHint')),
         form),
-      panel(muted(t('demoAccounts') !== 'demoAccounts' ? t('demoAccounts') : 'Demo'),
-        h('div', { class: 'body' }, 'demo@techshop.local · Demo12345'),
-        h('div', { class: 'body' }, 'admin@techshop.local · Admin12345')),
+      !signup && panel(section(t('demoAccounts')), muted(t('demoAccountsHint')),
+        demo('demo@techshop.local', 'Demo12345'), demo('admin@techshop.local', 'Admin12345')),
     );
   };
   draw();
@@ -72,12 +79,13 @@ export function profile() {
     const phone = field(t('phone'), { value: user?.phone, type: 'tel', maxlength: 30 });
     fill(box, 
       panel(
-        title(user?.name ?? t('profile')),
+        h('div', { class: 'spread' }, title(user?.name ?? t('profile')),
+          user && !edit && iconButton(t('edit'), 'create-outline', () => draw(true))),
         user ? frag(
           edit ? frag(name, phone, button(t('save'), async () => {
             const saved = await run(() => put('/auth/me', { name: name.input.value.trim(), phone: phone.input.value.trim() }), { message: t('saved') });
             if (saved) shop.user = saved;
-          })) : button(t('edit'), () => draw(true), { variant: 'light', icon: 'create-outline' }),
+          }), button(t('back'), () => draw(false), { variant: 'light' })) : null,
           h('div', { class: 'body' }, user.email + (user.phone ? ' · ' + user.phone : '')),
           h('div', { class: 'wrap' }, status(t('loyalty') + ' · ' + money(shop.summary?.balance ?? 0)),
             shop.summary?.loyalty?.enabled && status(localName(shop.summary.loyalty.level) + ' · ' + shop.summary.loyalty.rate + '%'))) :
@@ -89,7 +97,7 @@ export function profile() {
       isAdmin() && panel(section(t('manage')), button(t('adminPanel'), () => root({ page: 'adminPanel' }), { variant: 'light', icon: 'settings-outline' })),
       panel(section(t('language')),
         h('div', { class: 'wrap' }, ['ru', 'kk', 'en'].map((l, i) => chip(['Русский', 'Қазақша', 'English'][i], language() === l, () => changeLanguage(l)))),
-        muted('TechShop · Java Spring Boot · MySQL')),
+        muted(t('appVersion'))),
       user && button(t('signOut'), async () => {
         try { await post('/auth/logout'); } catch { /* the token is dropped locally anyway */ }
         token.set(null);
@@ -109,7 +117,8 @@ export function profile() {
 export async function addresses(route) {
   const list = await get('/addresses');
   if (route.edit !== undefined) {
-    return addressEditor(list.find(a => a.id === route.edit), () => { delete route.edit; render(); });
+    const current = list.find(a => a.id === route.edit);
+    return frag(title(t(current ? 'addresses' : 'newAddress')), addressEditor(current, () => { delete route.edit; render(); }));
   }
   return frag(
     title(t('addresses')),
@@ -134,9 +143,7 @@ export function loyaltySummary(v, limit) {
     value(t('completedPurchases'), money(v.spend)),
     v.next && h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': Math.round(100 * v.progress), 'aria-valuemin': 0, 'aria-valuemax': 100 },
       h('div', { style: { width: Math.round(100 * v.progress) + '%' } })),
-    h('div', { class: 'body' }, v.next
-      ? t('toNextLevel').replace('{level}', localName(v.next)) + ' · ' + money(v.toNext) + ' · ' + Math.round(100 * v.progress) + '%'
-      : t('maxLevel')),
+    v.next ? value(t('toNextLevel').replace('{level}', localName(v.next)), money(v.toNext)) : h('div', { class: 'body' }, t('maxLevel')),
     limit !== undefined && value(t('redeemableNow'), money(limit)),
     (shop.summary?.balance ?? 0) < 0 && muted(t('bonusDebt')),
     muted(t('loyaltyTerms')));
@@ -147,15 +154,14 @@ export async function loyalty() {
     get('/cart').then(c => (c.count ? post('/quote', { code: '', spend: 0, city: shop.city, method: 'pickup', addressId: null, tender: 'cash' }) : null)).catch(() => null)]);
   const rules = shop.meta.rules;
   return frag(
-    panel(muted(t('loyalty')), h('div', { class: 'title' }, money(shop.summary?.balance ?? 0))),
+    panel(muted(t('bonusBalance')), h('div', { class: 'title' }, money(shop.summary?.balance ?? 0))),
     loyaltySummary(shop.summary?.loyalty, quote?.limit),
-    panel(section(t('rewardTerms')), Object.entries(rules).map(([k, n]) => h('div', { class: 'body' }, t(k) + ' · ' + (k === 'bonusRate' ? n + '%' : money(n))))),
-    section(t('history')),
-    !history.length && muted(t('emptyList')),
-    history.map(r => panel(
-      h('div', { class: 'strong', style: { color: r.amount < 0 ? 'var(--sale)' : 'var(--leaf)' } }, (r.amount > 0 ? '+' : '') + money(r.amount)),
-      h('div', { class: 'body' }, t(r.reason) + (r.orderId ? ' · #' + r.orderId : '')),
-      muted(dateLabel(r.createdAt, true)))),
+    panel(section(t('rewardTerms')), Object.entries(rules).map(([k, n]) => value(plain(t(k)), k === 'bonusRate' ? n + '%' : money(n)))),
+    panel(section(t('history')),
+      !history.length && muted(t('emptyList')),
+      history.map(r => h('div', { class: 'list-row' },
+        h('div', { class: 'grow' }, h('div', { class: 'body' }, t(r.reason) + (r.orderId ? ' · #' + r.orderId : '')), muted(dateLabel(r.createdAt, true))),
+        h('b', { class: r.amount < 0 ? 'amount-out' : 'amount-in' }, (r.amount > 0 ? '+' : '') + money(r.amount))))),
   );
 }
 
@@ -177,23 +183,29 @@ export async function notifications(route) {
       chip(t('unreadOnly'), !!route.unread, () => { route.unread = !route.unread; render(); }),
       chip(t('markAllRead'), false, () => run(() => put('/notifications/read')))),
     !rows.length && empty('notifications-outline', t('emptyList')),
-    rows.map(n => {
+        rows.length > 0 && panel(rows.map(n => {
       const target = notificationTarget(n.route);
-      return h('button', { class: 'panel pressable', style: { textAlign: 'left', width: '100%' }, onclick: async () => {
+      return h('button', { class: 'list-row notice', onclick: async () => {
         if (!n.read) await run(() => put('/notifications/' + n.id + '/read'), { rerender: false });
         if (target) open(target); else render();
       } },
-      h('div', { class: 'strong' }, (n.read ? '' : '● ') + t(n.event) + (n.detail ? ' · ' + n.detail : '')),
-      muted(dateLabel(n.createdAt, true)));
-    }),
+      h('span', { class: 'unread-dot' + (n.read ? ' read' : ''), 'aria-label': n.read ? null : t('unreadOnly') }),
+      h('div', { class: 'grow stack tight' },
+        h('span', { class: n.read ? 'body' : 'strong' }, t(n.event) + (n.detail ? ' · ' + (/^\d+$/.test(n.detail) ? '#' : '') + n.detail : '')),
+        muted(dateLabel(n.createdAt, true))),
+      target && icon('chevron-forward', 18, 'var(--muted)'));
+    })),
   );
 }
 
 // ---------------------------------------------------------------- coupons
 
 function offerAmount(o) {
-  return t(o.effect) + (o.effect === 'percent' ? ' ' + o.amount + '%' : o.amount ? ' ' + money(o.amount) : '');
+  if (o.effect === 'percent') return t('discountOff') + ' ' + o.amount + '%';
+  if (o.effect === 'fixed') return t('discountOff') + ' ' + money(o.amount);
+  return plain(t(o.effect)) + (o.amount ? ' · ' + money(o.amount) : '');
 }
+const offerTerms = o => [o.minimum ? t('fromAmount') + ' ' + money(o.minimum) : t('noMinimum'), o.ends && t('validUntil') + ' ' + dateLabel(o.ends)].filter(Boolean).join(' · ');
 
 export async function coupons() {
   const offers = (await get('/catalog/offers')).filter(o => o.code && !o.userId && o.available);
@@ -202,10 +214,10 @@ export async function coupons() {
     !offers.length && empty('ticket-outline', t('emptyList')),
     offers.map(o => panel(
       h('div', { class: 'spread' }, h('span', { class: 'section', style: { userSelect: 'all' } }, o.code),
-        h('button', { class: 'chip', onclick: () => navigator.clipboard?.writeText(o.code).then(() => toast(t('copied') !== 'copied' ? t('copied') : o.code)) }, icon('copy-outline', 16))),
-      h('div', { class: 'body' }, o.title),
-      h('div', { class: 'body' }, offerAmount(o)),
-      muted(t('minimum') + ' · ' + money(o.minimum) + (o.ends ? ' · ' + dateLabel(o.ends) : '')))),
+        h('button', { class: 'chip', 'aria-label': t('copyCode') + ' ' + o.code, onclick: () => navigator.clipboard?.writeText(o.code).then(() => toast(t('copied'))) }, icon('copy-outline', 16))),
+      o.title && o.title !== o.code && h('div', { class: 'body' }, o.title),
+      strong(offerAmount(o)),
+      muted(offerTerms(o)))),
   );
 }
 
@@ -214,15 +226,15 @@ export async function personalOffers() {
   const target = o => (o.itemScope === 'category' ? t(o.itemTarget) : o.itemTarget || t('all'));
   return frag(
     title(t('personalOffers')),
-    !offers.length && empty('pricetag-outline', t('emptyList')),
+    !offers.length && empty('pricetag-outline', t('emptyList'), muted(t('personalOffersHint'))),
     offers.map(o => panel(
       h('div', { class: 'section', style: { userSelect: 'all' } }, o.code ?? o.title),
       h('div', { class: 'body' }, o.title),
       h('div', { class: 'body' }, t('appliesTo') + ' · ' + target(o)),
       h('div', { class: 'body' }, t('used') + ' · ' + o.uses + ' / ' + (o.perUserLimit ? 1 : o.maxUses || '∞')),
-      h('div', { class: 'body' }, offerAmount(o)),
-      muted(t('minimum') + ' · ' + money(o.minimum) + (o.ends ? ' · ' + dateLabel(o.ends) : '')),
-      !o.available && status(t('unavailable'), true))),
+      strong(offerAmount(o)),
+      muted(offerTerms(o)),
+      !o.available && status(t('unavailable').replace(/\.$/, ''), true))),
   );
 }
 
@@ -234,11 +246,12 @@ export const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 
 export function ticketRow(r, admin = false) {
   return h('button', { class: 'list-row', onclick: () => open({ page: 'ticket', id: r.id }) },
-    h('div', { class: 'grow' },
+    h('div', { class: 'grow stack', style: { gap: '4px' } },
       h('div', { class: 'strong' }, '#' + r.id + ' · ' + label('topic_', r.topic) + (admin ? ' · ' + r.customer : '')),
-      h('div', { class: 'muted clamp2' }, r.last)),
-    status(label('ticket_', r.status), r.status === 'new'),
-    r.unread > 0 && h('span', { class: 'badge static' }, r.unread));
+      h('div', { class: 'muted clamp2' }, r.last),
+      h('div', null, status(label('ticket_', r.status), r.status === 'new'))),
+    r.unread > 0 && h('span', { class: 'badge static', 'aria-label': t('unreadMessages') + ': ' + r.unread }, r.unread),
+    icon('chevron-forward', 18, 'var(--muted)'));
 }
 
 export async function support(route) {
@@ -259,7 +272,7 @@ export async function support(route) {
       h('div', { class: 'wrap' }, chip(t('general'), !form.orderId, () => { form.orderId = null; render(); }),
         orders.slice(0, 12).map(o => chip('#' + o.id, form.orderId === o.id, () => { form.orderId = o.id; render(); }))),
       body,
-      button(t('newTicket'), async () => {
+      button(t('send'), async () => {
         const created = await run(() => post('/tickets', { message: body.input.value.trim(), orderId: form.orderId, topic: form.topic }), { rerender: false });
         if (created) { route.form = null; open({ page: 'ticket', id: created.id }); }
       }, { icon: 'send-outline' })),
@@ -322,7 +335,7 @@ export async function myReturns(route) {
   const rows = await get('/returns', { status: route.status || '' });
   return frag(
     title(t('myReturns')),
-    choices(RETURN_STATUSES, route.status, v => { route.status = route.status === v ? null : v; render(); }, 'return_'),
+    filters(RETURN_STATUSES, route.status, v => { route.status = route.status === v ? null : v; render(); }, 'return_'),
     !rows.length ? empty('return-down-back-outline', t('emptyList')) : panel(rows.map(r => returnRow(r))),
   );
 }
@@ -366,10 +379,11 @@ export async function returnDetail(route) {
   drawConditions();
   return frag(
     panel(
-      h('div', { class: 'row' }, productImage(r.image, 56, r.product), h('div', { class: 'grow' }, section(r.product + ' × ' + r.quantity),
+      h('div', { class: 'row' }, productImage(r.image, 56, r.product), h('div', { class: 'grow' }, h('h1', { class: 'title compact' }, r.product + ' × ' + r.quantity),
         muted(r.customer + ' · #' + r.orderId + ' · ' + t(r.kind === 'refund' ? 'returnRefund' : 'returnReplacement')))),
       status(label('return_', r.status), r.status === 'rejected'),
-      h('div', { class: 'body' }, [r.reason, r.description].filter(Boolean).join(' · ')),
+      r.reason && strong(r.reason),
+      r.description && h('div', { class: 'body pre' }, r.description),
       r.decision && muted(r.decision),
       r.refundMoney !== null && frag(value(t('refundMoney'), money(r.refundMoney)), value(t('refundBonus'), money(r.refundBonus ?? 0)),
         value(t('reversedBonus'), money(r.reversedBonus ?? 0))),

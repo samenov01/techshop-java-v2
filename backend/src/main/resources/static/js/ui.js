@@ -76,8 +76,17 @@ export function checkbox(label, checked, onchange) {
   return wrap;
 }
 
+/** Search box with a magnifier, the same on the storefront and in the admin lists. */
+export function searchBox(placeholder, { value = '', oninput, onenter, grow = false } = {}) {
+  const input = h('input', { type: 'search', placeholder, 'aria-label': placeholder, value, enterkeyhint: 'search', oninput });
+  if (onenter) input.addEventListener('keydown', e => e.key === 'Enter' && onenter(input.value));
+  const box = h('div', { class: 'search' + (grow ? ' grow' : '') }, icon('search-outline', 20, 'var(--muted)'), input);
+  box.input = input;
+  return box;
+}
+
 export function empty(name, text, ...children) {
-  return h('div', { class: 'empty' }, h('div', { class: 'empty-icon' }, icon(name, 32)), h('div', { class: 'section' }, text), ...children);
+  return h('div', { class: 'empty' }, h('div', { class: 'empty-icon' }, icon(name, 32)), h('h2', { class: 'section' }, text), ...children);
 }
 export const loading = () => h('div', { class: 'loading' }, h('div', { class: 'spinner' }), muted(t('loading')));
 export const stars = rating => h('span', { class: 'stars', 'aria-label': rating + '/5' }, '★'.repeat(Math.round(rating)) + '☆'.repeat(5 - Math.round(rating)));

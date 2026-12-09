@@ -1,9 +1,9 @@
 // Storefront screens: home, catalog with server-side search/filters/sorting, product page,
 // favorites, city picker, comparison and the PC build compatibility checker.
 import { get, post } from '../api.js';
-import { t, money, language, description, dateLabel, parseMoney } from '../i18n.js';
+import { t, money, language, description, dateLabel, parseMoney, pct } from '../i18n.js';
 import { h, fill, frag, icon, button, iconButton, chip, panel, section, muted, strong, productImage, field, empty, stars, status,
-  sale, sheet, confirmSheet, toast } from '../ui.js';
+  sale, sheet, confirmSheet, toast, searchBox } from '../ui.js';
 import { shop, open, root, back, run, cityName, categoryName, setCity, render } from '../shop.js';
 import { specDefs, specDef, formatSpec, compareGroup, specNumber } from '../specs.js';
 import { checkBuild } from '../compatibility.js';
@@ -11,7 +11,7 @@ import { checkBuild } from '../compatibility.js';
 const CATEGORY_ICONS = ['laptop-outline', 'laptop-outline', 'server-outline', 'hardware-chip-outline', 'desktop-outline', 'layers-outline',
   'hardware-chip-outline', 'keypad-outline', 'headset-outline', 'mic-outline', 'tablet-landscape-outline'];
 const COLLECTIONS = ['popular', 'newItems', 'bestSellers', 'specials', 'deals', 'recommended'];
-const pct = d => (Math.round(d * 10) / 10).toString().replace('.', language() === 'en' ? '.' : ',');
+
 const offerLine = p => [p.offerTitle, p.offerEnds && dateLabel(p.offerEnds)].filter(Boolean).join(' · ');
 
 export async function addToCart(id) {
@@ -21,7 +21,10 @@ export const toggleFavorite = id => run(() => post('/favorites/' + id));
 
 function productCard(p) {
   return h('button', { class: 'card pressable', onclick: () => open({ page: 'product', id: p.id }) },
-    productImage(p.image, 110, p.name), h('div', { class: 'strong clamp2' }, p.name), h('div', { class: 'price' }, money(p.salePrice)));
+    productImage(p.image, 110, p.name), h('div', { class: 'strong clamp2 name' }, p.name),
+    h('div', { class: 'prices' },
+      p.discount > 0 && h('div', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'old-price' }, money(p.price)), sale('−' + pct(p.discount) + '%')),
+      h('div', { class: 'price' }, money(p.salePrice))));
 }
 
 // ---------------------------------------------------------------- home
@@ -36,7 +39,7 @@ export async function home() {
   const rules = shop.meta.rules;
   return frag(
     h('div', { class: 'spread' },
-      h('button', { class: 'row', onclick: () => open({ page: 'chooseCity' }) }, icon('location-outline'), h('span', { class: 'strong' }, cityName(shop.city)), icon('chevron-down', 16)),
+      h('button', { class: 'row tap', 'aria-label': t('city') + ': ' + cityName(shop.city), onclick: () => open({ page: 'chooseCity' }) }, icon('location-outline'), h('span', { class: 'strong' }, cityName(shop.city)), icon('chevron-down', 16)),
       h('div', { class: 'row' },
         iconButton(t('compatibility'), 'hardware-chip-outline', () => open({ page: 'compatibility' })),
         iconButton(t('favorites'), 'heart-outline', () => open({ page: 'favorites' })))),
@@ -60,7 +63,7 @@ export async function home() {
         muted(shop.user ? money(shop.summary?.balance ?? 0) : rules.bonusRate + '% · ' + t('purchaseBonus'))),
       icon('chevron-forward')),
     COLLECTIONS.map((key, i) => h('div', { class: 'stack' },
-      h('button', { class: 'spread', onclick: () => open({ page: 'catalog', collection: key }) }, section(t(key)), icon('arrow-forward')),
+      h('button', { class: 'spread tap', onclick: () => open({ page: 'catalog', collection: key }) }, section(t(key)), icon('arrow-forward')),
       !lists[i].length && muted(t('emptyList')),
       h('div', { class: 'rail' }, lists[i].slice(0, 6).map(productCard)))),
   );
@@ -87,7 +90,7 @@ export async function catalog(route) {
   const featured = route.page === 'catalog' && !route.collection && !route.offerId && !route.query && route.category === 'all' && !filtered
     ? products.find(p => p.discount > 0 && p.stock > 0) : null;
 
-  const search = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), value: route.query });
+  const search = h('input', { type: 'search', placeholder: t('searchShort'), 'aria-label': t('searchShort'), value: route.query, enterkeyhint: 'search' });
   let timer;
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { route.query = search.value; render().then(() => focusEnd()); }, 350); });
   const focusEnd = () => { const el = document.querySelector('.content .search input'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
@@ -102,8 +105,11 @@ export async function catalog(route) {
       h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, t('featured')), h('div', { style: { fontSize: '22px', fontWeight: 800, margin: '6px 0', lineHeight: '27px' } }, featured.name),
         h('div', { class: 'wrap' }, h('span', { style: { fontSize: '20px', fontWeight: 800 } }, money(featured.salePrice)), sale('−' + pct(featured.discount) + '%'))),
       h('div', { class: 'img-frame', style: { borderRadius: '16px', padding: '7px' } }, productImage(featured.image, 99, featured.name))),
-    h('div', { class: 'spread' }, section(route.title || t(route.collection || (favoritesPage ? 'favorites' : 'catalog'))), muted(String(products.length))),
-    !products.length && empty('search-outline', t('nothing')),
+    products.length > 0 && h('div', { class: 'spread' }, section(route.title || (route.collection ? t(route.collection) : favoritesPage ? t('allProducts')
+      : route.category !== 'all' ? categoryName(route.category) : t('allProducts'))), muted(String(products.length))),
+    !products.length && (favoritesPage
+      ? empty('heart-outline', t('favoritesEmpty'), muted(t('favoritesHint')), button(t('openCatalog'), () => root({ page: 'catalog' })))
+      : empty('search-outline', t('nothing'), muted(t('nothingHint')), (route.query || filtered) && button(t('resetSearch'), () => { route.query = ''; route.filters = blankFilters(); render(); }, { variant: 'light' }))),
     h('div', { class: 'grid' }, products.map(tile)),
   );
 }
@@ -111,22 +117,21 @@ export async function catalog(route) {
 function tile(p) {
   const fav = shop.favorites.has(p.id), compared = shop.compare.includes(p.id);
   return h('div', { class: 'tile' },
-    h('button', { class: 'stack', style: { gap: '7px', textAlign: 'left' }, onclick: () => open({ page: 'product', id: p.id }) },
+    h('button', { class: 'stack', style: { gap: 'var(--s2)', textAlign: 'left' }, onclick: () => open({ page: 'product', id: p.id }) },
       h('div', { class: 'img-frame', style: { position: 'relative' } }, p.image ? h('img', { src: p.image, alt: p.name, loading: 'lazy' }) : icon('cube-outline', 50),
-        p.discount > 0 && h('span', { class: 'sale', style: { position: 'absolute', left: '6px', top: '6px' } }, '−' + pct(p.discount) + '%')),
-      h('div', { class: 'muted clamp2', style: { WebkitLineClamp: 1 } }, p.brand + ' · ' + categoryName(p.category)),
+        p.discount > 0 && h('span', { class: 'sale', style: { position: 'absolute', left: 'var(--s2)', top: 'var(--s2)' } }, '−' + pct(p.discount) + '%')),
+      h('div', { class: 'muted clamp2', style: { WebkitLineClamp: 1 } }, p.name.startsWith(p.brand) ? categoryName(p.category) : p.brand + ' · ' + categoryName(p.category)),
       h('div', { class: 'strong clamp2' }, p.name),
-      p.reviewCount > 0 && h('div', { class: 'muted' }, '★ ' + p.rating + ' · ' + p.reviewCount)),
+      p.reviewCount > 0 && h('div', { class: 'muted' }, '★ ' + pct(p.rating) + ' · ' + p.reviewCount)),
     p.offerTitle && muted(offerLine(p)),
     h('button', { class: 'tile-fav', 'aria-label': t('favorites'), onclick: () => toggleFavorite(p.id) }, icon(fav ? 'heart' : 'heart-outline', 18, fav ? 'var(--sale)' : undefined)),
-    h('div', { class: 'spread', style: { marginTop: 'auto', alignItems: 'flex-end' } },
-      h('div', { class: 'grow' },
-        p.discount > 0 && h('div', { class: 'old-price' }, money(p.price)),
-        h('div', { class: 'price' }, money(p.salePrice)),
-        !p.stock && muted(t('soldOut'))),
-      h('div', { class: 'stack', style: { gap: '6px' } },
-        iconButton(t(compared ? 'inCompare' : 'addToCompare'), 'git-compare-outline', () => compare(p), { filled: compared }),
-        p.stock > 0 && iconButton(t('add'), 'add', () => addToCart(p.id), { filled: true }))),
+    h('div', { style: { marginTop: 'auto' } },
+      p.discount > 0 && h('div', { class: 'old-price' }, money(p.price)),
+      h('div', { class: 'price' }, money(p.salePrice)),
+      !p.stock && muted(t('soldOut'))),
+    h('div', { class: 'tile-actions' },
+      iconButton(t(compared ? 'inCompare' : 'addToCompare'), 'git-compare-outline', () => compare(p), { filled: compared }),
+      p.stock > 0 && h('button', { type: 'button', class: 'button', 'aria-label': t('add') + ': ' + p.name, onclick: () => addToCart(p.id) }, icon('bag-add-outline', 20))),
   );
 }
 
@@ -165,10 +170,12 @@ function filterSheet(route, products) {
         section(t('subcategory')),
         h('div', { class: 'wrap' }, [...new Set(pool.map(p => p.subcategory).filter(Boolean))].map(s =>
           chip(t(s), draft.sub === s, () => { draft.sub = draft.sub === s ? '' : s; draw(); }))),
+                section(t('availability')),
         h('div', { class: 'wrap' },
           chip(t('inStock'), draft.stock, () => { draft.stock = !draft.stock; draw(); }),
           chip(t('deals'), draft.sale, () => { draft.sale = !draft.sale; draw(); })),
-        min, max, error,
+        section(t('price')),
+        h('div', { class: 'fields' }, min, max), error,
         section(t('sort')),
         h('div', { class: 'wrap' }, SORTS.map(([key, label]) => chip(t(label), draft.sort === key, () => { draft.sort = key; draw(); }))),
         button(t('apply'), () => {
@@ -229,11 +236,11 @@ export async function product(route) {
       p.model && h('div', { class: 'spread' }, h('span', { class: 'muted' }, t('model')), h('span', { class: 'strong' }, p.model)),
       h('div', { class: 'spread' }, h('span', { class: 'muted' }, t('warranty')), h('span', { class: 'strong' }, p.warrantyMonths === 1200 ? t('lifetime') : p.warrantyMonths + ' ' + t('months'))),
       specRows,
-      button(t(compared ? 'inCompare' : 'addToCompare'), () => compare(p), { icon: 'git-compare-outline' }),
+      button(t(compared ? 'inCompare' : 'addToCompare'), () => compare(p), { icon: 'git-compare-outline', variant: 'light' }),
       shop.compare.length > 0 && button(t('compare') + ' · ' + shop.compare.length, () => open({ page: 'compare' }), { variant: 'light' }),
       !p.stock && button(t(detail.stockAlert ? 'notifyInStockOn' : 'notifyInStock'),
         () => shop.user ? run(() => post('/products/' + p.id + '/stock-alert')) : open({ page: 'signIn' }), { variant: 'light', icon: 'notifications-outline' })),
-    h('div', { class: 'spread' }, section(t('reviews')), detail.reviews.length > 0 && strong('★ ' + p.rating.toFixed(1) + ' · ' + detail.reviews.length)),
+    h('div', { class: 'spread' }, section(t('reviews')), detail.reviews.length > 0 && strong('★ ' + pct(p.rating) + ' · ' + detail.reviews.length)),
     !detail.reviews.length && muted(t('noReviews')),
     reviewBox,
     detail.reviews.map(r => panel(
@@ -251,7 +258,7 @@ export async function product(route) {
 
 export async function chooseCity() {
   const list = h('div', { class: 'panel', style: { gap: 0 } });
-  const input = field(t('search'), { type: 'search' });
+  const input = searchBox(t('searchCity'));
   const draw = () => {
     const q = input.input.value.trim().toLowerCase();
     fill(list, ...Object.entries(shop.meta.cities).filter(([, names]) => names.some(n => n.toLowerCase().includes(q)))
@@ -294,7 +301,7 @@ function compareRows(products, onlyDifferences) {
 export async function compareScreen(route) {
   const items = (await get('/catalog/products')).filter(p => shop.compare.includes(p.id))
     .sort((a, b) => shop.compare.indexOf(a.id) - shop.compare.indexOf(b.id));
-  if (!items.length) return empty('git-compare-outline', t('compareEmpty'), button(t('openCatalog'), () => root({ page: 'catalog' })));
+  if (!items.length) return empty('git-compare-outline', t('compareEmptyTitle'), muted(t('compareEmpty')), button(t('openCatalog'), () => root({ page: 'catalog' })));
   const cell = (row, p, i) => {
     const v = row.values[i];
     if (v === null || v === undefined) return '—';
@@ -307,13 +314,13 @@ export async function compareScreen(route) {
   return frag(
     h('div', { class: 'wrap' }, chip(t('onlyDifferences'), !!route.diff, () => { route.diff = !route.diff; render(); })),
     h('div', { class: 'scroll-x panel' }, h('table', { class: 'data' },
-      h('thead', null, h('tr', null, h('th', null, ''), items.map(p => h('th', null,
-        h('button', { class: 'stack', style: { gap: '6px', textAlign: 'left' }, onclick: () => open({ page: 'product', id: p.id }) }, productImage(p.image, 70, p.name), h('span', { class: 'strong' }, p.name)))))),
-      h('tbody', null, rows.map(row => h('tr', null, h('th', null, t(row.key.replace('spec:', 'spec_'))),
+      h('thead', null, h('tr', null, h('th', null, ''), items.map(p => h('th', { class: 'product-col' },
+        h('button', { class: 'stack', style: { gap: 'var(--s2)', textAlign: 'left' }, onclick: () => open({ page: 'product', id: p.id }) }, productImage(p.image, 70, p.name), h('span', { class: 'strong' }, p.name)))))),
+      h('tbody', null, rows.map(row => h('tr', null, h('th', null, t(row.key.replace('spec:', 'spec_')).replace(/, ₸$/, '')),
         items.map((p, i) => h('td', { class: row.best.includes(i) ? 'best' : '' }, cell(row, p, i))))),
-        h('tr', null, h('td', null, ''), items.map(p => h('td', null, h('div', { class: 'stack', style: { gap: '6px' } },
-          p.stock > 0 && button(t('add'), () => addToCart(p.id), { icon: 'add' }),
-          button(t('remove'), () => run(() => post('/compare/' + p.id)), { variant: 'light' })))))))),
+        h('tr', null, h('td', null, ''), items.map(p => h('td', null, h('div', { class: 'tile-actions' },
+          iconButton(t('remove') + ': ' + p.name, 'close', () => run(() => post('/compare/' + p.id))),
+          p.stock > 0 && h('button', { type: 'button', class: 'button', 'aria-label': t('add') + ': ' + p.name, onclick: () => addToCart(p.id) }, icon('bag-add-outline', 20))))))))),
     button(t('clearCompare'), () => confirmSheet(t('clearCompare'), '', t('confirm'), () => run(() => import('../api.js').then(m => m.del('/compare')))), { variant: 'danger' }),
   );
 }
@@ -338,9 +345,10 @@ export async function compatibility(route) {
         await run(async () => {}, { rerender: false });
         root({ page: 'cart' });
       }, { disabled: !items.length || result.verdict === 'incompatible', icon: 'bag-add-outline' })),
-    parts.map(p => panel(h('div', { class: 'row' }, productImage(p.image, 56, p.name),
-      h('div', { class: 'grow' }, strong(p.name), muted(categoryName(p.category) + ' · ' + money(p.salePrice))),
-      h('div', { class: 'qty' }, iconButton(t('less'), 'remove', () => change(p.id, -1), { disabled: !route.build[p.id] }),
-        h('b', null, route.build[p.id] || 0), iconButton(t('more'), 'add', () => change(p.id, 1), { disabled: (route.build[p.id] || 0) >= p.stock, filled: true }))))),
+    panel(parts.map(p => h('div', { class: 'line-item' },
+      h('div', { class: 'row' }, productImage(p.image, 52, p.name), h('div', { class: 'grow' }, strong(p.name), muted(categoryName(p.category)))),
+      h('div', { class: 'spread' }, h('span', { class: 'strong' }, money(p.salePrice)),
+        h('div', { class: 'qty' }, iconButton(t('less'), 'remove', () => change(p.id, -1), { disabled: !route.build[p.id] }),
+          h('b', null, route.build[p.id] || 0), iconButton(t('more'), 'add', () => change(p.id, 1), { disabled: (route.build[p.id] || 0) >= p.stock, filled: true })))))),
   );
 }

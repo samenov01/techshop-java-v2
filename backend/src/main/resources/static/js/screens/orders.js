@@ -1,8 +1,8 @@
 // Cart, checkout with a server-side quote, order history and order details (Orders.tsx, CustomerForms.tsx, AccountScreens.tsx Receipt).
 import { get, post, put, del } from '../api.js';
-import { t, money, dateLabel, parseMoney, tenge } from '../i18n.js';
+import { t, money, dateLabel, parseMoney, tenge, localName, pct } from '../i18n.js';
 import { h, fill, frag, icon, button, iconButton, chip, panel, section, title, muted, strong, productImage, field, empty, status,
-  sale, sheet, confirmSheet, toast } from '../ui.js';
+  sale, sheet, confirmSheet, toast, searchBox } from '../ui.js';
 import { shop, open, root, back, run, isAdmin, cityName, setCity, render, showError, refreshCounters } from '../shop.js';
 
 const ADDRESS_KEYS = ['street', 'house', 'apartment', 'entrance', 'floor', 'note'];
@@ -25,7 +25,7 @@ export function cityPicker(current, onSelect) {
     fill(list, ...cities.map(c => chip(cityName(c), c === current, () => onSelect(c))));
     if (!cities.length) list.append(muted(t('nothing')));
   };
-  const search = field(t('chooseCity'), { oninput: e => draw(e.target.value) });
+  const search = searchBox(t('searchCity'), { oninput: e => draw(e.target.value) });
   draw('');
   return panel(search, list);
 }
@@ -42,7 +42,8 @@ export function addressEditor(address, done) {
     cityButton.lastChild.textContent = cityName(c);
     picker.hidden = true;
   }));
-  return panel(cityButton, picker, Object.values(inputs),
+  const { street, house, apartment, entrance, floor, note } = inputs;
+  return panel(cityButton, picker, street, h('div', { class: 'fields' }, house, apartment), h('div', { class: 'fields' }, entrance, floor), note,
     button(t('save'), async () => {
       const body = { city: fields.city, ...Object.fromEntries(ADDRESS_KEYS.map(k => [k, inputs[k].input.value.trim()])) };
       const saved = await run(() => (address ? put('/addresses/' + address.id, body) : post('/addresses', body)), { rerender: false });
@@ -56,19 +57,19 @@ export function addressEditor(address, done) {
 export async function cart() {
   const c = await get('/cart');
   if (!c.items.length) {
-    return empty('bag-outline', t('emptyCart'), button(t('openCatalog'), () => root({ page: 'catalog' })));
+    return empty('bag-outline', t('emptyCart'), muted(t('cartHint')), button(t('openCatalog'), () => root({ page: 'catalog' })));
   }
   const setQuantity = (id, quantity) => run(() => (quantity > 0 ? put('/cart/' + id, { quantity }) : del('/cart/' + id)));
   return frag(
     title(t('cart')),
     c.items.map(item => {
-      const discount = item.listPrice > item.unitPrice ? Math.round(100 - (100 * item.unitPrice) / item.listPrice) : 0;
+      const discount = item.listPrice > item.unitPrice ? 100 - (100 * item.unitPrice) / item.listPrice : 0;
       return panel(
         h('button', { class: 'row', style: { textAlign: 'left' }, onclick: () => open({ page: 'product', id: item.productId }) },
           productImage(item.image, 65, item.name),
           h('div', { class: 'grow stack' }, strong(item.name),
             h('div', { class: 'wrap' }, h('span', { class: 'muted' }, money(item.unitPrice)),
-              discount > 0 && h('span', { class: 'old-price' }, money(item.listPrice)), discount > 0 && sale('−' + discount + '%')))),
+              discount > 0 && h('span', { class: 'old-price' }, money(item.listPrice)), discount > 0 && sale('−' + pct(discount) + '%')))),
         item.quantity > item.stock && muted(t('stock')),
         h('div', { class: 'spread' },
           h('div', { class: 'qty' },
@@ -94,7 +95,7 @@ const TENDERS = ['cash', 'cardDemo', 'installment', 'bonusPayment'];
 export async function checkout(route) {
   const form = (route.form ||= { method: 'courier', tender: 'cash', code: '', spend: '', addressId: null, pick: false, edit: false });
   const [items, addresses] = await Promise.all([get('/cart'), get('/addresses')]);
-  if (!items.items.length) return empty('bag-outline', t('emptyCart'), button(t('openCatalog'), () => root({ page: 'catalog' })));
+  if (!items.items.length) return empty('bag-outline', t('emptyCart'), muted(t('cartHint')), button(t('openCatalog'), () => root({ page: 'catalog' })));
   const local = addresses.filter(a => a.city === shop.city);
   if (!local.some(a => a.id === form.addressId)) form.addressId = (local.find(a => a.main) || local[0])?.id ?? null;
 
@@ -106,32 +107,37 @@ export async function checkout(route) {
 
   const root$ = h('div', { class: 'stack' });
   const summary = h('div', { class: 'stack' });
+  const bonusBox = h('div', { class: 'stack' });
+  const couponNote = h('div', { 'aria-live': 'polite' });
   let timer;
   const refreshQuote = () => { clearTimeout(timer); timer = setTimeout(drawQuote, 250); };
 
   async function drawQuote() {
     const data = input();
-    if (Number.isNaN(data.spend)) { fill(summary, h('div', { class: 'sale', role: 'alert' }, t('invalidAmount'))); return; }
+    if (Number.isNaN(data.spend)) { fill(bonusBox, h('div', { class: 'sale', role: 'alert' }, t('invalidAmount'))); fill(summary); return; }
     let base, q;
     try {
       base = await post('/quote', { ...data, spend: 0 });
       q = data.spend ? await post('/quote', data) : base;
     } catch (e) {
       const text = e.code && t(e.code) !== e.code ? t(e.code) : t('error');
-      fill(summary, base ? limitInfo(base) : '', h('div', { class: 'sale', role: 'alert' }, text));
+      fill(bonusBox, base && limitInfo(base));
+      fill(couponNote);
+      fill(summary, h('div', { class: 'sale', role: 'alert' }, text));
       return;
     }
     const blocked = (form.method === 'courier' && (form.edit || !form.addressId))
       || (form.tender === 'bonusPayment' && (q.total !== 0 || !data.spend));
-    fill(summary, 
-      limitInfo(base),
+    fill(bonusBox, limitInfo(base));
+    fill(couponNote, data.code && q.discount > 0 && status(t('couponUsed') + ' · −' + money(q.discount)));
+    fill(summary,
       panel(
-        value(t('subtotal'), money(q.goods)),
+        value(t('goodsTotal'), money(q.goods)),
         q.autoDiscount > 0 && value(t('autoDiscount'), '−' + money(q.autoDiscount)),
-        value(t('couponUsed'), '−' + money(q.discount)),
-        value(t('spentBonus'), '−' + money(q.spend)),
-        value(t('delivery'), money(q.fee)),
-        value(t('afterDelivery'), money(q.earn + q.gift)),
+        q.discount > 0 && value(t('couponUsed'), '−' + money(q.discount)),
+        q.spend > 0 && value(t('spentBonus'), '−' + money(q.spend)),
+        value(t('delivery'), q.fee ? money(q.fee) : t('free')),
+        q.earn + q.gift > 0 && value(t('bonusesOnDelivery'), '+' + money(q.earn + q.gift)),
         h('div', { class: 'divider' }),
         value(t('due'), money(q.total), true),
         muted(t('eta') + ' · ' + dateLabel(q.eta)),
@@ -153,7 +159,7 @@ export async function checkout(route) {
   }
 
   function limitInfo(base) {
-    return panel(
+    return frag(
       muted(t('availableBonus') + ' · ' + money(base.limit)),
       base.limit > 0 && chip(t('redeemMax') + ' · ' + money(base.limit), input().spend === base.limit, () => {
         form.spend = tenge(base.limit);
@@ -164,21 +170,23 @@ export async function checkout(route) {
   function draw() {
     const coupon = field(t('coupon'), { value: form.code, autocomplete: 'off', oninput: e => { form.code = e.target.value.toUpperCase(); e.target.value = form.code; refreshQuote(); } });
     const spend = field(t('spend'), { value: form.spend, inputmode: 'decimal', oninput: e => { form.spend = e.target.value; refreshQuote(); } });
-    fill(root$, 
-      button(cityName(shop.city), () => { form.pick = !form.pick; draw(); }, { variant: 'light', icon: 'location-outline' }),
+    fill(root$,
+      title(t('checkoutTitle')),
+      h('div', { class: 'field-wrap' }, h('span', { class: 'field-label' }, t('deliveryCity')),
+        button(cityName(shop.city), () => { form.pick = !form.pick; draw(); }, { variant: 'light', icon: 'location-outline' })),
       form.pick && cityPicker(shop.city, c => { setCity(c); form.pick = false; form.addressId = null; render(); }),
       panel(
         section(t('delivery')),
         h('div', { class: 'wrap' }, ['courier', 'pickup'].map(k => chip(t(k), form.method === k, () => { form.method = k; draw(); }))),
         form.method === 'courier' && frag(
-          local.map(a => chip(formatAddress(a), a.id === form.addressId, () => { form.addressId = a.id; draw(); })),
+          local.map(a => { const c = chip(formatAddress(a), a.id === form.addressId, () => { form.addressId = a.id; draw(); }); c.classList.add('multiline'); return c; }),
           form.edit
             ? addressEditor(null, saved => { form.edit = false; if (saved) form.addressId = saved.id; render(); })
             : button(t('newAddress'), () => { form.edit = true; draw(); }, { variant: 'light', icon: 'add' })),
         form.method === 'pickup' && muted(t('pickupHint') !== 'pickupHint' ? t('pickupHint') : t('pickup') + ' · ' + cityName(shop.city)),
       ),
+      panel(coupon, couponNote, spend, bonusBox),
       panel(
-        coupon, spend,
         section(t('paymentMethod')),
         h('div', { class: 'wrap' }, TENDERS.map(k => chip(t(k), form.tender === k, () => { form.tender = k; draw(); }))),
         muted(t('faqPay')),
@@ -198,7 +206,7 @@ export async function orders() {
   return frag(
     title(t('orders')),
     !list.length && empty('receipt-outline', t('emptyOrders'), button(t('openCatalog'), () => root({ page: 'catalog' }))),
-    list.map(orderRow),
+    list.map(o => orderRow(o)),
   );
 }
 
@@ -231,6 +239,11 @@ function reviewSheet(order, line) {
   });
 }
 
+const levelName = code => {
+  const level = shop.meta.levels?.find(l => l.code === code);
+  return level ? localName(level) : code ?? '—';
+};
+
 function savingsPanel(v) {
   if (!v) return null;
   const rows = [
@@ -242,9 +255,9 @@ function savingsPanel(v) {
   const r = shop.meta.rules;
   return panel(
     section(t('yourSavings')),
-    rows.map(([k, n]) => value(t(k), n === null || n === undefined ? t('noData') : money(n))),
+    rows.filter(([, n]) => n !== 0).map(([k, n]) => value(t(k), n === null || n === undefined ? t('noData') : money(n))),
     v.original === null && muted(t('oldOrderNote')),
-    v.rate !== null && h('div', { class: 'body' }, t('rateFixed').replace('{rate}', v.rate).replace('{level}', v.level ?? '—')),
+    v.rate !== null && h('div', { class: 'body' }, t('rateFixed').replace('{rate}', v.rate).replace('{level}', levelName(v.level))),
     muted(t('bonusCaveat').replace('{min}', money(r.bonusMinimum)).replace('{cap}', money(r.bonusCap))));
 }
 
@@ -263,11 +276,11 @@ export async function order(route) {
     panel(
       title(t('order') + ' #' + o.id),
       muted(dateLabel(o.createdAt, true) + (admin ? ' · ' + o.buyer : '')),
-      h('div', { class: 'wrap' }, status(t(o.stage), o.stage === 'cancelled'), status(t(o.payment), o.payment === 'unpaid'), status(t(o.status))),
+      h('div', { class: 'wrap' }, status(t(o.stage), o.stage === 'cancelled'), status(t(o.payment), o.payment === 'unpaid'), t(o.status) !== t(o.stage) && status(t(o.status))),
       h('div', { class: 'body' }, t(o.method) + ' · ' + (o.address ? formatAddress(o.address) : cityName(o.city))),
       muted(t('eta') + ' · ' + dateLabel(o.eta))),
     panel(
-      o.lines.map(l => h('div', { class: 'stack' },
+      o.lines.map(l => h('div', { class: 'line-item' },
         h('button', { class: 'row', style: { textAlign: 'left' }, onclick: () => open({ page: 'product', id: l.productId }) },
           productImage(l.image, 52, l.name),
           h('div', { class: 'grow' }, strong(l.name), muted(l.quantity + ' × ' + money(l.unitPrice))),
@@ -276,10 +289,10 @@ export async function order(route) {
           l.returnable > 0 && chip(t('requestReturn'), false, () => open({ page: 'requestReturn', id: o.id, productId: l.productId })),
           !l.reviewed && chip(t('leaveReview'), false, () => reviewSheet(o, l))))),
       h('div', { class: 'divider' }),
-      value(t('subtotal'), money(o.goods)),
-      value(t('couponUsed'), '−' + money(o.couponDiscount)),
-      value(t('spentBonus'), '−' + money(o.spent)),
-      value(t('delivery'), money(o.fee)),
+      value(t('goodsTotal'), money(o.goods)),
+      o.couponDiscount > 0 && value(t('couponUsed'), '−' + money(o.couponDiscount)),
+      o.spent > 0 && value(t('spentBonus'), '−' + money(o.spent)),
+      value(t('delivery'), o.fee ? money(o.fee) : t('free')),
       value(t('due'), money(o.total), true),
       muted([t(o.tender), o.couponCode].filter(Boolean).join(' · '))),
     panel(

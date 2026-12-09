@@ -91,16 +91,16 @@ export function changeLanguage(lang) {
 function renderChrome() {
   const route = active();
   const header = document.getElementById('header');
-  const first = shop.routes.length === 1;
-  fill(header, 
+    const first = shop.routes.length === 1;
+  fill(header,
     !first && iconButton(t('back'), 'chevron-back', back),
-    first
+    first && route.page === 'home'
       ? h('button', { class: 'brand', onclick: () => root({ page: 'home' }) }, h('img', { src: '/img/icon.png', alt: '' }), 'TechShop')
-      : h('div', { class: 'header-label' }, route.title || t(route.page)),
-    h('div', { class: 'row' },
+      : h('div', { class: 'header-label', id: 'header-label' }, route.title || t(route.page === 'adminPanel' ? 'adminTab' : route.page)),
+    h('div', { class: 'header-actions' },
       shop.user && iconButton(t('notifications'), (shop.summary?.unreadNotifications ? 'notifications' : 'notifications-outline'),
         () => open({ page: 'notifications' })),
-      iconButton(t('cart'), 'bag-outline', () => root({ page: 'cart' }))),
+      route.page !== 'cart' && iconButton(t('cart'), 'bag-outline', () => root({ page: 'cart' }))),
   );
   const bar = document.getElementById('tabbar');
   bar.hidden = NO_TABS.has(route.page);
@@ -109,8 +109,22 @@ function renderChrome() {
     const selected = route.page === key && first;
     return h('button', { class: 'tab' + (selected ? ' active' : ''), role: 'tab', 'aria-selected': String(selected), onclick: () => root({ page: key }) },
       h('span', { class: 'tab-icon' }, icon(name, 21), key === 'cart' && shop.cartCount > 0 && h('span', { class: 'badge' }, shop.cartCount)),
-      h('span', { class: 'tab-text' }, t(key)));
+      h('span', { class: 'tab-text' }, t(key === 'adminPanel' ? 'adminTab' : key)));
   }));
+}
+
+/** iOS large-title behaviour: while the screen's own h1 is visible the small header title stays hidden, then fades in on scroll. */
+let headingObserver;
+function tuckHeader(content) {
+  headingObserver?.disconnect();
+  const label = document.getElementById('header-label');
+  const heading = content.querySelector('h1');
+  if (!label || !heading || heading.offsetTop > 320) return;
+  label.textContent = heading.textContent;
+  label.classList.add('tucked');
+  headingObserver = new IntersectionObserver(([entry]) => label.classList.toggle('tucked', entry.isIntersecting),
+    { root: document.getElementById('screens') });
+  headingObserver.observe(heading);
 }
 
 let renderId = 0;
@@ -130,7 +144,8 @@ export async function render() {
     if (page.startsWith('admin') || route.admin || ADMIN_ONLY.has(page)) { if (!isAdmin()) throw new Error('adminOnly'); }
     const node = await screen(route, content);
     if (id !== renderId) return;
-    content.replaceChildren(node);
+        content.replaceChildren(node);
+    tuckHeader(content);
   } catch (e) {
     if (id !== renderId) return;
     const code = e instanceof ApiError ? e.code : e.message;

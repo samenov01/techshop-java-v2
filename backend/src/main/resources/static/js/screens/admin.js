@@ -1,9 +1,9 @@
 // Administrator screens (screens/Admin.tsx, Operations.tsx, ShopManagement.tsx, OfferManagement.tsx).
 // Statistics are drawn with Chart.js.
 import { get, post, put, del } from '../api.js';
-import { t, has, money, dateLabel, parseMoney, tenge, localName } from '../i18n.js';
+import { t, has, money, dateLabel, parseMoney, tenge, localName, language, pct } from '../i18n.js';
 import { h, fill, frag, icon, button, chip, panel, section, title, muted, strong, productImage, field, empty, status, checkbox,
-  confirmSheet, toast } from '../ui.js';
+  confirmSheet, toast, searchBox } from '../ui.js';
 import { shop, open, root, back, replace, run, render, categoryName, cityName } from '../shop.js';
 import { specDefs } from '../specs.js';
 import { value, orderRow } from './orders.js';
@@ -18,6 +18,12 @@ const TILE_ICONS = ['stats-chart-outline', 'cube-outline', 'file-tray-stacked-ou
 const tr = (key, fallback) => (has(key) ? t(key) : fallback ?? key);
 const choices = (values, current, onPick, labelOf = v => tr(v)) =>
   h('div', { class: 'wrap' }, values.map(v => chip(labelOf(v), v === current, () => onPick(v))));
+/** Filter row at the top of a list: one scrollable line of chips instead of three wrapped rows. */
+const filters = (values, current, onPick, labelOf = v => tr(v)) =>
+  h('div', { class: 'rail chips', role: 'group' }, values.map(v => chip(labelOf(v), v === current, () => onPick(v))));
+/** "Сумма, ₸" → "Сумма": unit suffixes belong on input labels, not on names shown in lists. */
+const plain = text => String(text).replace(/,\s*[₸%]$|\s*\([₸%]\)$/, '');
+const levelName = code => { const l = shop.meta.levels?.find(x => x.code === code); return l ? localName(l) : code ?? '—'; };
 const whole = s => (/^\d+$/.test(String(s).trim()) ? Number(s) : NaN);
 const decimal = s => (String(s).trim() === '' ? 0 : parseMoney(s));
 
@@ -32,24 +38,25 @@ function chart(type, labels, datasets, { money: isMoney = false, horizontal = fa
   const box = h('div', { class: 'chart-box', style: { height: height + 'px' } }, canvas);
   pendingCharts.push(() => {
     if (!window.Chart || !canvas.isConnected) return;
-    const palette = [css('--leaf') || '#2f6b4f', css('--lime') || '#c7e36b', '#313958', '#c7951f', '#523b35', '#8aa29e', '#d1495b'];
+    // Brand palette without the pale lime, which is invisible as a line on white.
+    const palette = [css('--leaf'), css('--gold'), css('--navy'), css('--sale'), '#8aa29e', '#523b35', '#5f7d6b'];
     const round = type === 'doughnut';
     new window.Chart(canvas, {
       type,
       data: { labels, datasets: datasets.map((d, i) => ({
-        borderWidth: round ? 0 : 2, tension: 0.3, borderRadius: type === 'bar' ? 6 : 0, pointRadius: 2,
+        borderWidth: round ? 0 : 2, tension: 0.3, borderRadius: type === 'bar' ? 6 : 0, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12,
         backgroundColor: round ? palette : d.color || palette[i % palette.length],
         borderColor: d.color || palette[i % palette.length], ...d,
       })) },
       options: {
-        responsive: true, maintainAspectRatio: false, indexAxis: horizontal ? 'y' : 'x',
+        responsive: true, maintainAspectRatio: false, animation: false, indexAxis: horizontal ? 'y' : 'x',
         plugins: {
-          legend: { display: round || datasets.length > 1, position: 'bottom' },
+          legend: { display: round || datasets.length > 1, position: 'bottom', labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 8, boxHeight: 8, padding: 16 } },
           tooltip: { callbacks: { label: c => (c.dataset.label ? c.dataset.label + ': ' : '') + (isMoney ? money(c.raw) : c.raw) } },
         },
         scales: round ? {} : {
-          [horizontal ? 'x' : 'y']: { beginAtZero: true, ticks: { callback: v => (isMoney ? money(v).replace(/,\d+/, '') : v) } },
-          [horizontal ? 'y' : 'x']: { grid: { display: false } },
+          [horizontal ? 'x' : 'y']: { beginAtZero: true, ticks: { precision: 0, callback: v => (isMoney ? money(v).replace(/,\d+/, '') : v) } },
+          [horizontal ? 'y' : 'x']: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 16, maxTicksLimit: 5 } },
         },
       },
     });
@@ -62,13 +69,24 @@ function flushCharts() {
   setTimeout(() => list.forEach(f => f()), 0);
 }
 
+/** 2026-11-10 → 10 нояб.; 2026-11 → нояб. 2026 (series keys from the dashboard). */
+function shortKey(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  const locale = { ru: 'ru-RU', kk: 'kk-KZ', en: 'en-US' }[language()];
+  return d ? date.toLocaleDateString(locale, { day: 'numeric', month: 'short' }) : date.toLocaleDateString(locale, { month: 'short', year: 'numeric' });
+}
+const auditAction = code => { const [base, sub] = code.split(':'); return tr('audit_' + base, base) + (sub ? ' · ' + tr(sub, sub) : ''); };
+const auditValue = v => (v == null ? '—' : has(v) ? t(v) : v);
+
 // ---------------------------------------------------------------- panel
 
 export async function adminPanel() {
   const d = await get('/admin/dashboard', { period: 'today' });
   const counters = { manageOrders: d.statuses?.new, support: d.freshTickets, adminReviews: d.unanswered, warehouse: d.lowStock.length + d.outOfStock.length, returnsTitle: d.returns };
   return frag(
-    title(t('adminPanel')),
+        title(t('adminPanel')),
+    section(tr('period_today', t('today'))),
     h('div', { class: 'cols' },
       h('div', { class: 'stat' }, muted(t('revenueTitle')), h('b', null, money(d.money.revenue))),
       h('div', { class: 'stat' }, muted(t('ordersCount')), h('b', null, d.orders)),
@@ -87,11 +105,11 @@ const PERIODS = ['today', 'week', 'month30', 'thisMonth', 'all', 'custom'];
 
 function periodPicker(route) {
   const p = (route.period ||= { kind: 'month30', from: '', to: '' });
-  const from = field(t('dateFrom'), { type: 'date', value: p.from });
-  const to = field(t('dateTo'), { type: 'date', value: p.to });
+  const from = field(t('dateFromShort'), { type: 'date', value: p.from });
+  const to = field(t('dateToShort'), { type: 'date', value: p.to });
   return frag(
-    choices(PERIODS, p.kind, k => { p.kind = k; render(); }, k => tr('period_' + k, k)),
-    p.kind === 'custom' && panel(h('div', { class: 'cols' }, from, to),
+    filters(PERIODS, p.kind, k => { p.kind = k; render(); }, k => tr('period_' + k, k)),
+    p.kind === 'custom' && panel(h('div', { class: 'fields' }, from, to),
       button(t('apply'), () => { p.from = from.input.value; p.to = to.input.value; render(); })));
 }
 function periodQuery(route) {
@@ -110,14 +128,14 @@ export async function dashboard(route) {
     !d.orders && muted(t('noOrdersYet')),
     h('div', { class: 'cols' }, [['revenueTitle', money(m.revenue)], ['grossProfit', money(m.grossProfit)], ['averageCheck', money(m.averageCheck)],
       ['ordersCount', d.orders], ['customersCount', d.customers], ['newCustomersCount', d.newCustomers], ['unitsSoldShort', m.units],
-      ['averageRating', d.rating == null ? '—' : d.rating.toFixed(1)]].map(([k, v]) => h('div', { class: 'stat' }, muted(t(k)), h('b', null, v)))),
+      ['averageRating', d.rating == null ? '—' : pct(d.rating)]].map(([k, v]) => h('div', { class: 'stat' }, muted(t(k)), h('b', null, v)))),
     panel(section(t('revenueTrend')),
-      chart('line', series.map(s => s.key), [
+      chart('line', series.map(s => shortKey(s.key)), [
         { label: t('revenueTitle'), data: series.map(s => s.revenue), fill: false },
         { label: t('grossProfit'), data: series.map(s => s.gross), fill: false },
       ], { money: true })),
-    panel(section(t('salesTrend')), chart('bar', series.map(s => s.key), [{ label: t('ordersCount'), data: series.map(s => s.orders) }])),
-    h('div', { class: 'cols' },
+    panel(section(t('salesTrend')), chart('bar', series.map(s => shortKey(s.key)), [{ label: t('ordersCount'), data: series.map(s => s.orders) }])),
+    h('div', { class: 'chart-cols' },
       panel(section(t('orderStatuses')), Object.keys(d.statuses).length
         ? chart('doughnut', Object.keys(d.statuses).map(k => tr(k + 'Orders', tr(k))), [{ label: t('orderStatuses'), data: Object.values(d.statuses) }])
         : muted(t('noOrdersYet'))),
@@ -128,7 +146,7 @@ export async function dashboard(route) {
       ? chart('bar', d.top.map(p => p.name.length > 28 ? p.name.slice(0, 27) + '…' : p.name), [{ label: t('unitsSoldShort'), data: d.top.map(p => p.units) }],
         { horizontal: true, height: 60 + d.top.length * 32 })
       : muted(t('noOrdersYet'))),
-    h('div', { class: 'cols' },
+    h('div', { class: 'chart-cols' },
       panel(section(t('ratingDistribution')), chart('bar', d.ratingSpread.map((_, i) => '★ ' + (i + 1)), [{ label: t('adminReviews'), data: d.ratingSpread }])),
       panel(section(t('loyaltyTiers')), chart('doughnut', d.tiers.map(r => localName(r)), [{ label: t('customersCount'), data: d.tiers.map(r => r.count) }]))),
     panel([['negativeReviews', d.negative, 'adminReviews'], ['unansweredReviews', d.unanswered, 'adminReviews'], ['newTickets', d.freshTickets, 'support'],
@@ -153,16 +171,17 @@ export async function financeTitle(route) {
         ['discountsGiven', m.couponDiscounts + m.autoDiscounts], ['bonusAccrued', m.bonusAccrued], ['bonusRedeemed', m.bonusRedeemed],
         ['refundsTitle', m.refundMoney], ['bonusCompensation', m.compensationBonus], ['bonusReserve', m.reserve], ['stockValue', m.stockValue],
         ['resultAfterReserve', m.resultAfterReserve]].map(([k, v]) => value(t(k), money(v))),
-      value(t('margin'), m.margin == null ? '—' : (m.margin * 100).toFixed(1) + '%', true)),
-    panel(section(t('profitTrend')), chart('bar', d.series.map(s => s.key), [
+      value(t('margin'), m.margin == null ? '—' : pct(m.margin * 100) + '%', true)),
+    panel(section(t('profitTrend')), chart('line', d.series.map(s => shortKey(s.key)), [
       { label: t('revenueTitle'), data: d.series.map(s => s.revenue) },
       { label: t('grossProfit'), data: d.series.map(s => s.gross) }], { money: true })),
     panel(section(t('productProfit')),
       !m.products.length && muted(t('noOrdersYet')),
-      h('div', { class: 'scroll-x' }, h('table', { class: 'data' },
-        h('thead', null, h('tr', null, h('th', null, t('productName')), h('th', null, t('unitsSoldShort')), h('th', null, t('revenueTitle')), h('th', null, t('grossProfit')))),
-        h('tbody', null, m.products.map(p => h('tr', null, h('td', null, p.name), h('td', null, p.units), h('td', null, money(p.revenue)),
-          h('td', null, p.gross == null ? t('unknownCost') : money(p.gross)))))))),
+            m.products.map(p => h('div', { class: 'list-row' },
+        h('div', { class: 'grow stack tight' }, strong(p.name),
+          muted(t('unitsSoldShort') + ': ' + p.units + ' · ' + t('revenueTitle') + ' ' + money(p.revenue))),
+        h('div', { class: 'stack tight', style: { textAlign: 'right' } }, muted(t('grossProfit')),
+          h('b', null, p.gross == null ? t('unknownCost') : money(p.gross)))))),
   );
   flushCharts();
   return node;
@@ -174,7 +193,7 @@ export async function manageProducts(route) {
   const all = await get('/admin/products');
   const q = (route.q ?? '').toLowerCase();
   const list = all.filter(p => !q || (p.name + ' ' + (p.sku || '')).toLowerCase().includes(q));
-  const search = field(t('search'), { value: route.q, type: 'search' });
+  const search = searchBox(t('searchProducts'), { value: route.q });
   search.input.addEventListener('change', e => { route.q = e.target.value; render(); });
   return frag(
     title(t('manageProducts')),
@@ -200,7 +219,7 @@ export async function editProduct(route) {
     .map(([k, v]) => field(tr(k, t('description') + ' ' + k.slice(-2)), { value: v, multiline: true, maxlength: 2000 }));
   const price = field(t('price'), { value: p ? tenge(p.price) : '', inputmode: 'decimal' });
   const discount = field(t('discount'), { value: String(p?.ownDiscount ?? 0), inputmode: 'numeric' });
-  const stock = field(t('stock'), { value: '0', inputmode: 'numeric' });
+  const stock = field(t('initialStock'), { value: '0', inputmode: 'numeric' });
   const meta = {
     sku: field(t('sku'), { value: p?.sku }), model: field(t('model'), { value: p?.model }), subcategory: field(t('subcategory'), { value: p?.subcategory }),
     costPrice: field(t('costPrice'), { value: p?.cost == null ? '' : tenge(p.cost), inputmode: 'decimal' }),
@@ -300,7 +319,7 @@ export async function warehouse(route) {
       movementList,
     );
   }
-  const search = field(t('search'), { value: f.q, type: 'search' });
+  const search = searchBox(t('searchProducts'), { value: f.q });
   search.input.addEventListener('change', e => { f.q = e.target.value; render(); });
   const items = products.filter(x => (x.name + ' ' + (x.sku || '')).toLowerCase().includes(f.q.toLowerCase())
     && (f.filter === 'stockFilterAll' || (f.filter === 'outOfStock' ? x.stock === 0 : f.filter === 'defectiveStock' ? (x.defective ?? 0) > 0 : x.stock <= (x.minStock ?? 0))))
@@ -308,8 +327,8 @@ export async function warehouse(route) {
   return frag(
     title(t('warehouse')),
     search,
-    choices(['stockFilterAll', 'outOfStock', 'needsRestock', 'defectiveStock'], f.filter, v => { f.filter = v; render(); }),
-    choices(['sortStock', 'sortName'], f.sort, v => { f.sort = v; render(); }),
+    filters(['stockFilterAll', 'outOfStock', 'needsRestock', 'defectiveStock'], f.filter, v => { f.filter = v; render(); }),
+    filters(['sortStock', 'sortName'], f.sort, v => { f.sort = v; render(); }),
     panel(items.map(x => h('button', { class: 'list-row', onclick: () => open({ page: 'warehouse', id: x.id }) },
       productImage(x.image, 40, x.name), h('span', { class: 'grow strong' }, x.name),
       status(String(x.stock), x.stock <= (x.minStock ?? 0))))),
@@ -323,14 +342,14 @@ const STAGES = ['created', 'confirmed', 'packing', 'courierHanded', 'inTransit',
 
 export async function manageOrders(route) {
   const list = await get('/admin/orders', { stage: route.stage || '', q: route.q || '' });
-  const search = field(t('search'), { value: route.q, type: 'search', placeholder: '#id, email' });
+  const search = searchBox(t('searchOrders'), { value: route.q });
   search.input.addEventListener('change', e => { route.q = e.target.value; render(); });
   const revenue = list.reduce((n, o) => n + (o.status === 'completed' && o.payment === 'paid' ? o.total : 0), 0);
   return frag(
     title(t('manageOrders')),
     panel(muted(t('revenue')), h('div', { class: 'price' }, money(revenue))),
     search,
-    choices(STAGES, route.stage, v => { route.stage = route.stage === v ? '' : v; render(); }),
+    filters(STAGES, route.stage, v => { route.stage = route.stage === v ? '' : v; render(); }),
     !list.length && empty('receipt-outline', t('emptyOrders')),
     list.map(o => orderRow(o, true)),
   );
@@ -342,11 +361,13 @@ export async function deliveryBoard(route) {
   const rows = list.filter(o => !route.stage || o.stage === route.stage);
   return frag(
     title(t('deliveryBoard')),
-    choices(active, route.stage, v => { route.stage = route.stage === v ? '' : v; render(); }, v => t(v) + ' · ' + list.filter(o => o.stage === v).length),
+    filters(active, route.stage, v => { route.stage = route.stage === v ? '' : v; render(); }, v => t(v) + ' · ' + list.filter(o => o.stage === v).length),
     panel(rows.map(o => h('button', { class: 'list-row', onclick: () => open({ page: 'order', id: o.id }) },
       icon(o.method === 'pickup' ? 'storefront-outline' : 'car-outline', 22, 'var(--leaf)'),
-      h('div', { class: 'grow' }, h('div', { class: 'strong' }, '#' + o.id + ' · ' + cityName(o.city)), muted(t('eta') + ' · ' + dateLabel(o.eta) + ' · ' + o.buyer)),
-      status(t(o.stage), o.stage === 'cancelled')))),
+      h('div', { class: 'grow stack tight' },
+        h('div', { class: 'spread' }, h('span', { class: 'strong' }, '#' + o.id + ' · ' + cityName(o.city)), status(t(o.stage), o.stage === 'cancelled')),
+        muted(o.buyer + ' · ' + dateLabel(o.eta))),
+      icon('chevron-forward', 18, 'var(--muted)')))),
   );
 }
 
@@ -355,33 +376,36 @@ export async function deliveryBoard(route) {
 export async function customers(route) {
   if (route.id) return customerCard(route);
   const list = await get('/admin/customers', { q: route.q || '', sort: route.sort || 'spent' });
-  const search = field(t('searchCustomers'), { value: route.q, type: 'search' });
+  const search = searchBox(t('searchCustomers'), { value: route.q });
   search.input.addEventListener('change', e => { route.q = e.target.value; render(); });
   return frag(
     title(t('customers')),
     search,
-    choices(['spent', 'orders', 'level', 'registered', 'name'], route.sort || 'spent', v => { route.sort = v; render(); },
+    filters(['spent', 'orders', 'level', 'registered', 'name'], route.sort || 'spent', v => { route.sort = v; render(); },
       v => tr('sort' + v[0].toUpperCase() + v.slice(1), v)),
     panel(!list.length && muted(t('emptyList')), list.map(c => h('button', { class: 'list-row', onclick: () => open({ page: 'customers', id: c.id }) },
-      h('div', { class: 'grow' }, h('div', { class: 'strong' }, c.name), muted(c.email + (c.phone ? ' · ' + c.phone : ''))),
-      h('div', { style: { textAlign: 'right' } }, h('div', { class: 'strong' }, money(c.spent)), muted(c.level + ' · ' + c.orders))))),
+            h('div', { class: 'grow stack tight' },
+        h('div', { class: 'spread' }, strong(c.name), strong(money(c.spent))),
+        h('div', { class: 'muted', style: { overflowWrap: 'anywhere' } }, c.email),
+        muted([c.phone, levelName(c.level), t('ordersCount') + ': ' + c.orders].filter(Boolean).join(' · '))),
+      icon('chevron-forward', 18, 'var(--muted)')))),
   );
 }
 
 async function customerCard(route) {
   const card = await get('/admin/customers/' + route.id);
   const c = card.customer;
-  const note = field(t('internalNotes'), { multiline: true, maxlength: 1000 });
-  const link = (label, onclick, right) => h('button', { class: 'list-row', onclick }, h('span', { class: 'grow body' }, label), right, icon('chevron-forward', 16, 'var(--muted)'));
+  const note = field((n => n ? n[0].toUpperCase() + n.slice(1) : t('internalNotes'))(t('internalNotes').match(/\((.*)\)/)?.[1]), { multiline: true, maxlength: 1000 });
+  const link = (label, onclick, right, sub) => h('button', { class: 'list-row', onclick }, h('span', { class: 'grow' }, h('span', { class: 'body' }, label), sub && muted(sub)), right, icon('chevron-forward', 16, 'var(--muted)'));
   return frag(
     panel(section(c.name), h('div', { class: 'body' }, c.email + (c.phone ? ' · ' + c.phone : '')),
       muted(t('registered') + ' · ' + (c.createdAt ? dateLabel(c.createdAt) : t('unknownDate'))),
-      value(t('currentLevel'), c.level), value(t('ordersCount'), c.orders), value(t('completedOrders'), c.completed),
+      value(t('currentLevel'), levelName(c.level)), value(t('ordersCount'), c.orders), value(t('completedOrders'), c.completed),
       value(t('totalSpent'), money(c.spent)), value(t('averageCheck'), money(c.average)), value(t('bonusBalance'), money(c.balance)),
-      h('div', { class: 'wrap' }, button(t('grantCompensation'), () => open({ page: 'compensations', userId: c.id }), { icon: 'gift-outline' }),
-        button(t('createPersonalOffer'), () => open({ page: 'offers', userId: c.id, email: c.email }), { variant: 'light', icon: 'pricetag-outline' }))),
+      button(t('grantCompensation'), () => open({ page: 'compensations', userId: c.id }), { icon: 'gift-outline' }),
+      button(t('personalOfferShort'), () => open({ page: 'offers', userId: c.id, email: c.email }), { variant: 'light', icon: 'pricetag-outline' })),
     panel(section(t('orders')), !card.orders.length && muted(t('emptyList')),
-      card.orders.map(o => link('#' + o.id + ' · ' + t(o.stage) + ' · ' + dateLabel(o.createdAt), () => open({ page: 'order', id: o.id }), h('b', null, money(o.total))))),
+      card.orders.map(o => link('#' + o.id + ' · ' + t(o.stage), () => open({ page: 'order', id: o.id }), h('b', null, money(o.total)), dateLabel(o.createdAt)))),
     panel(section(t('adminReviews')), !card.reviews.length && muted(t('emptyList')),
       card.reviews.map(r => link(r.product + ' · ★ ' + r.rating + ' · ' + r.body, () => open({ page: 'adminReviews', id: r.id })))),
     panel(section(t('support')), !card.tickets.length && muted(t('emptyList')),
@@ -393,7 +417,7 @@ async function customerCard(route) {
     panel(section(t('favorites')), !card.favorites.length && muted(t('emptyList')), card.favorites.map(r => link(r.name, () => open({ page: 'product', id: r.id })))),
     panel(section(t('history') + ' · ' + t('loyalty')), !card.bonus.length && muted(t('emptyList')),
       card.bonus.map(r => value(t(r.reason) + (r.orderId ? ' · #' + r.orderId : ''), (r.amount > 0 ? '+' : '') + money(r.amount)))),
-    panel(section(t('internalNotes')),
+    panel(section(t('internalNotes').replace(/\s*\(.*\)$/, '')),
       card.notes.map(n => h('div', { class: 'bubble' }, h('div', { class: 'strong' }, n.admin), h('div', { class: 'body pre' }, n.body), muted(dateLabel(n.at, true)))),
       note, button(t('addNote'), () => run(() => post('/admin/customers/' + c.id + '/notes', { body: note.input.value.trim() })))),
   );
@@ -421,21 +445,22 @@ export async function adminReviews(route) {
         () => run(() => put('/admin/reviews/' + r.id + '/reply', { body: body.input.value.trim() }), { message: t('saved') }), 'solid')),
       r.reply && button(t('deleteReply'), () => confirmSheet(t('confirmDelete'), '', t('deleteReply'), () => run(() => del('/admin/reviews/' + r.id + '/reply'))), { variant: 'danger' }));
   }
-  const from = field(t('dateFrom'), { type: 'date', value: f.from });
-  const to = field(t('dateTo'), { type: 'date', value: f.to });
+  const from = field(t('dateFromShort'), { type: 'date', value: f.from });
+  const to = field(t('dateToShort'), { type: 'date', value: f.to });
   from.input.addEventListener('change', e => { f.from = e.target.value; render(); });
   to.input.addEventListener('change', e => { f.to = e.target.value; render(); });
   return frag(
     title(t('adminReviews')),
-    h('div', { class: 'cols' }, from, to),
-    choices(['all', 'unanswered', 'answered'], f.reply, v => { f.reply = v; render(); }),
-    choices(['all', 'positive', 'negative'], f.tone, v => { f.tone = v; render(); }),
-    choices(['newest', 'oldest', 'ratingLow', 'ratingHigh'], f.sort, v => { f.sort = v; render(); }),
-    choices([1, 2, 3, 4, 5], f.rating, v => { f.rating = f.rating === v ? null : v; render(); }, v => '★ ' + v),
+    h('div', { class: 'fields' }, from, to),
+    filters(['all', 'unanswered', 'answered'], f.reply, v => { f.reply = v; render(); }),
+    filters(['all', 'positive', 'negative'], f.tone, v => { f.tone = v; render(); }),
+    filters(['newest', 'oldest', 'ratingLow', 'ratingHigh'], f.sort, v => { f.sort = v; render(); }),
+    filters([1, 2, 3, 4, 5], f.rating, v => { f.rating = f.rating === v ? null : v; render(); }, v => '★ ' + v),
     !rows.length && empty('star-outline', t('emptyList')),
     panel(rows.map(r => h('button', { class: 'list-row', onclick: () => open({ page: 'adminReviews', id: r.id }) },
-      h('div', { class: 'grow' }, h('div', { class: 'strong' }, r.product + ' · ★ ' + r.rating), h('div', { class: 'muted clamp2' }, r.body)),
-      status(r.reply ? t('answered') : t('unanswered'), !r.reply)))),
+      h('div', { class: 'grow stack tight' }, h('div', { class: 'strong' }, r.product), h('div', { class: 'muted clamp2' }, '★ ' + r.rating + ' · ' + r.body),
+        status(r.reply ? t('answered') : t('unanswered'), !r.reply)),
+      icon('chevron-forward', 18, 'var(--muted)')))),
   );
 }
 
@@ -446,8 +471,8 @@ export async function adminSupport(route) {
   return frag(
     title(t('support')),
     muted(t('newTickets') + ' · ' + rows.filter(r => r.status === 'new').length + ' · ' + t('unreadMessages') + ' · ' + rows.reduce((n, r) => n + r.unread, 0)),
-    choices(TICKET_STATUSES, route.status, v => { route.status = route.status === v ? '' : v; render(); }, v => t('ticket_' + v)),
-    choices(['product', 'delivery', 'payment', 'bonuses', 'coupons', 'return', 'warranty', 'other'], route.topic,
+    filters(TICKET_STATUSES, route.status, v => { route.status = route.status === v ? '' : v; render(); }, v => t('ticket_' + v)),
+    filters(['product', 'delivery', 'payment', 'bonuses', 'coupons', 'return', 'warranty', 'other'], route.topic,
       v => { route.topic = route.topic === v ? '' : v; render(); }, v => t('topic_' + v)),
     !rows.length ? empty('chatbubbles-outline', t('emptyList')) : panel(rows.map(r => ticketRow(r, true))),
   );
@@ -467,8 +492,10 @@ export async function offers(route) {
     button(t('newOffer'), () => { route.edit = null; render(); }, { icon: 'add' }),
     panel(list.map(o => h('button', { class: 'list-row', onclick: () => { route.edit = o.id; render(); } },
       icon(o.active ? 'pricetag-outline' : 'eye-off-outline', 22, o.active ? 'var(--leaf)' : 'var(--muted)'),
-      h('div', { class: 'grow' }, h('div', { class: 'strong' }, o.title), muted([t(o.effect), o.code, t(o.scope), o.ends && dateLabel(o.ends)].filter(Boolean).join(' · '))),
-      muted(t('used') + ' ' + o.uses)))),
+            h('div', { class: 'grow stack tight' }, strong(o.title),
+        muted([plain(t(o.effect)), o.code !== o.title && o.code, t(o.scope), o.ends && dateLabel(o.ends)].filter(Boolean).join(' · ')),
+        muted(t('usedTimes') + ': ' + o.uses)),
+      icon('chevron-forward', 18, 'var(--muted)')))),
     await bonusSettings(),
   );
 }
@@ -486,8 +513,8 @@ async function offerEditor(route) {
   const amount = field(t('value') + (s.effect === 'percent' ? ' (%)' : ' (₸)'), { value: o ? (s.effect === 'percent' ? String(o.amount) : tenge(o.amount)) : '', inputmode: 'decimal' });
   const minimum = field(t('minimum'), { value: o ? tenge(o.minimum) : '0', inputmode: 'decimal' });
   const maxUses = field(t('maxUses'), { value: String(o?.maxUses ?? (personal ? 1 : 0)), inputmode: 'numeric' });
-  const starts = field(t('starts'), { type: 'date', value: o?.starts || '' });
-  const ends = field(t('ends'), { type: 'date', value: o?.ends || '' });
+  const starts = field(t('starts').replace(/\s*\(.*\)$/, ''), { type: 'date', value: o?.starts || '' });
+  const ends = field(t('ends').replace(/\s*\(.*\)$/, ''), { type: 'date', value: o?.ends || '' });
   const keep = () => { route.keep = { title: titleField.input.value, code: code.input.value, amount: amount.input.value, minimum: minimum.input.value, maxUses: maxUses.input.value, starts: starts.input.value, ends: ends.input.value }; };
   if (route.keep) {
     const k = route.keep;
@@ -520,9 +547,10 @@ async function offerEditor(route) {
   }
 
   return frag(
-    title(personal ? t('createPersonalOffer') + ' · ' + (route.email || '') : t(o ? 'editOffer' : 'newOffer') === (o ? 'editOffer' : 'newOffer') ? t('offers') : t(o ? 'editOffer' : 'newOffer')),
+    title(personal ? t('personalOffer') : t(o ? 'editOffer' : 'newOffer') === (o ? 'editOffer' : 'newOffer') ? t('offers') : t(o ? 'editOffer' : 'newOffer')),
+    personal && route.email && muted(route.email),
     panel(titleField, code,
-      choices(EFFECTS, s.effect, v => set({ effect: v, ...(['gift', 'freeDelivery'].includes(v) && ['product', 'category', 'brand'].includes(s.scope) ? { scope: 'all', target: '' } : {}) })),
+      choices(EFFECTS, s.effect, v => set({ effect: v, ...(['gift', 'freeDelivery'].includes(v) && ['product', 'category', 'brand'].includes(s.scope) ? { scope: 'all', target: '' } : {}) }), v => plain(tr(v))),
       s.effect !== 'freeDelivery' && amount),
     !personal && panel(section(t('offerScope') !== 'offerScope' ? t('offerScope') : t('appliesTo')),
       choices(SCOPES.filter(k => !['freeDelivery', 'gift'].includes(s.effect) || !['product', 'category', 'brand'].includes(k)), s.scope, v => set({ scope: v, target: '' })),
@@ -531,7 +559,7 @@ async function offerEditor(route) {
     panel(section(t('appliesTo')),
       choices(ITEM_SCOPES, s.itemScope, v => set({ itemScope: v, itemTarget: '' })),
       targetChips(s.itemScope, s.itemTarget, 'itemTarget')),
-    panel(h('div', { class: 'cols' }, starts, ends, minimum, maxUses),
+    panel(h('div', { class: 'fields' }, starts, ends), minimum, maxUses,
       h('div', { class: 'wrap' }, chip(t('singleUse'), s.single, () => set({ single: !s.single })), chip(t('activeOffer'), s.active, () => set({ active: !s.active }))),
       button(t('save'), save, { icon: 'checkmark' }),
       o && button(t(o.active ? 'hide' : 'show'), () => run(() => put('/admin/offers/' + o.id + '/active', { active: !o.active }), { rerender: false }).then(ok => ok && done()), { variant: 'light' }),
@@ -542,8 +570,8 @@ async function offerEditor(route) {
 async function bonusSettings() {
   const rules = await get('/admin/bonus-rules');
   const keys = ['bonusRate', 'bonusMinimum', 'bonusCap', 'reviewBonus'];
-  const inputs = Object.fromEntries(keys.map(k => [k, field(t(k) + (k === 'bonusRate' ? ' (%)' : ' (₸)'), { value: k === 'bonusRate' ? String(rules[k]) : tenge(rules[k]), inputmode: 'decimal' })]));
-  return panel(section(t('rewardTerms')), h('div', { class: 'cols' }, Object.values(inputs)),
+  const inputs = Object.fromEntries(keys.map(k => [k, field(t(k), { value: k === 'bonusRate' ? String(rules[k]) : tenge(rules[k]), inputmode: 'decimal' })]));
+  return panel(section(t('rewardTerms')), h('div', { class: 'fields' }, Object.values(inputs)),
     button(t('save'), async () => {
       const body = Object.fromEntries(keys.map(k => [k, k === 'bonusRate' ? whole(inputs[k].input.value) : decimal(inputs[k].input.value)]));
       if (Object.values(body).some(Number.isNaN)) { toast(t('invalidAmount'), true); return; }
@@ -561,9 +589,10 @@ export async function loyaltyLevels(route) {
   const keys = [['code', 'levelCode'], ['nameRu', 'nameRu'], ['nameKk', 'nameKk'], ['nameEn', 'nameEn'], ['threshold', 'threshold'], ['rate', 'ratePercent']];
   return frag(
     title(t('loyaltyLevels')),
-    chip(t('loyaltyEnabled'), data.enabled, () => { data.enabled = !data.enabled; render(); }),
+    panel(checkbox(t('levelsOn'), data.enabled, v => { data.enabled = v; })),
     data.levels.map((l, i) => panel(
-      h('div', { class: 'cols' }, keys.map(([k, labelKey]) => {
+      section((localName(l) || l.code || t('addLevel')) + ' · ' + (l.rate ?? 0) + '%'),
+      h('div', { class: 'fields' }, keys.map(([k, labelKey]) => {
         const f = field(t(labelKey), { value: k === 'threshold' ? tenge(l.threshold) : String(l[k] ?? ''), inputmode: ['threshold', 'rate'].includes(k) ? 'decimal' : undefined });
         f.input.addEventListener('input', e => { l[k] = k === 'threshold' ? decimal(e.target.value) : k === 'rate' ? whole(e.target.value) : e.target.value; });
         return f;
@@ -585,7 +614,7 @@ export async function returnsTitle(route) {
   const rows = await get('/admin/returns', { status: route.status || '' });
   return frag(
     title(t('returnsTitle')),
-    choices(RETURN_STATUSES, route.status, v => { route.status = route.status === v ? '' : v; render(); }, v => t('return_' + v)),
+    filters(RETURN_STATUSES, route.status, v => { route.status = route.status === v ? '' : v; render(); }, v => t('return_' + v)),
     !rows.length ? empty('return-down-back-outline', t('emptyList')) : panel(rows.map(r => returnRow(r, 'returnAdmin'))),
   );
 }
@@ -599,10 +628,10 @@ export async function compensations(route) {
       title(t('compensations')),
       section(t('customers')),
       panel(people.map(c => h('button', { class: 'list-row', onclick: () => open({ page: 'compensations', userId: c.id }) },
-        h('span', { class: 'grow strong' }, c.name), muted(c.email)))),
+        h('span', { class: 'grow' }, strong(c.name), muted(c.email)), icon('chevron-forward', 18, 'var(--muted)')))),
       section(t('history')),
       !list.length && muted(t('emptyList')),
-      panel(list.map(c => h('div', { class: 'list-row' }, h('div', { class: 'grow' }, h('div', { class: 'strong' }, c.customer + ' · ' + tr('comp_' + c.kind, c.kind)),
+      list.length > 0 && panel(list.map(c => h('div', { class: 'list-row' }, h('div', { class: 'grow' }, h('div', { class: 'strong' }, c.customer + ' · ' + tr('comp_' + c.kind, c.kind)),
         muted(dateLabel(c.createdAt, true) + ' · ' + c.reason + (c.code ? ' · ' + c.code : ''))),
       c.amount > 0 && h('b', null, c.kind === 'percentOffer' ? c.amount + '%' : money(c.amount))))),
     );
@@ -641,7 +670,7 @@ export async function compensations(route) {
 
 export async function auditLog(route) {
   const all = await get('/admin/audit', { action: route.action || '', entity: route.entity || '', q: route.q || '' });
-  const search = field(t('auditFilter'), { value: route.q, type: 'search' });
+  const search = searchBox(t('auditSearch'), { value: route.q });
   search.input.addEventListener('change', e => { route.q = e.target.value; render(); });
   const actions = route.actions ||= [...new Set(all.map(r => r.action))];
   const entities = route.entities ||= [...new Set(all.map(r => r.entity))];
@@ -649,14 +678,15 @@ export async function auditLog(route) {
     title(t('auditLog')),
     muted(t('auditImmutable')),
     search,
-    choices(actions, route.action, v => { route.action = route.action === v ? '' : v; render(); }, v => tr(v, v)),
-    choices(entities, route.entity, v => { route.entity = route.entity === v ? '' : v; render(); }, v => v),
+    filters(actions, route.action, v => { route.action = route.action === v ? '' : v; render(); }, auditAction),
+    filters(entities, route.entity, v => { route.entity = route.entity === v ? '' : v; render(); }, v => tr('entity_' + v, v)),
     !all.length && empty('document-text-outline', t('emptyList')),
-    all.map(r => panel(
-      h('div', { class: 'spread' }, h('span', { class: 'strong' }, tr(r.action, r.action)), muted(dateLabel(r.at, true))),
-      h('div', { class: 'body' }, r.admin + ' · ' + r.entity + (r.entityId ? ' #' + r.entityId : '')),
-      (r.oldValue || r.newValue) && h('div', { class: 'body pre' }, (r.oldValue ?? '—') + ' → ' + (r.newValue ?? '—')),
-      r.reason && muted(r.reason))),
+        all.length > 0 && panel(all.map(r => h('div', { class: 'list-row' }, h('div', { class: 'grow stack tight' },
+      strong(auditAction(r.action)),
+      muted(dateLabel(r.at, true) + ' · ' + r.admin),
+      h('div', { class: 'body' }, tr('entity_' + r.entity, r.entity) + (r.entityId ? ' #' + r.entityId : '')),
+      (r.oldValue || r.newValue) && h('div', { class: 'body pre' }, r.oldValue == null ? auditValue(r.newValue) : auditValue(r.oldValue) + ' → ' + auditValue(r.newValue)),
+      r.reason && muted(r.reason))))),
   );
 }
 
