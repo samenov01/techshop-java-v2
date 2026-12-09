@@ -40,7 +40,11 @@ function chart(type, labels, datasets, { money: isMoney = false, horizontal = fa
     if (!window.Chart || !canvas.isConnected) return;
     // Brand palette without the pale lime, which is invisible as a line on white.
     const palette = [css('--leaf'), css('--gold'), css('--navy'), css('--sale'), '#8aa29e', '#523b35', '#5f7d6b'];
-    const round = type === 'doughnut';
+        const round = type === 'doughnut';
+    // axis text and grid follow the light or dark appearance
+    window.Chart.defaults.color = css('--muted');
+    window.Chart.defaults.borderColor = css('--line');
+    window.Chart.defaults.font.family = '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
     new window.Chart(canvas, {
       type,
       data: { labels, datasets: datasets.map((d, i) => ({
@@ -143,7 +147,7 @@ export async function dashboard(route) {
         ? chart('doughnut', d.categories.map(c => categoryName(c.key)), [{ label: t('revenueTitle'), data: d.categories.map(c => c.revenue) }], { money: true })
         : muted(t('noOrdersYet')))),
     panel(section(t('topProducts')), d.top.length
-      ? chart('bar', d.top.map(p => p.name.length > 28 ? p.name.slice(0, 27) + '…' : p.name), [{ label: t('unitsSoldShort'), data: d.top.map(p => p.units) }],
+      ? chart('bar', d.top.map(p => p.name.length > 20 ? p.name.slice(0, 19) + '…' : p.name), [{ label: t('unitsSoldShort'), data: d.top.map(p => p.units) }],
         { horizontal: true, height: 60 + d.top.length * 32 })
       : muted(t('noOrdersYet'))),
     h('div', { class: 'chart-cols' },
@@ -560,7 +564,7 @@ async function offerEditor(route) {
       choices(ITEM_SCOPES, s.itemScope, v => set({ itemScope: v, itemTarget: '' })),
       targetChips(s.itemScope, s.itemTarget, 'itemTarget')),
     panel(h('div', { class: 'fields' }, starts, ends), minimum, maxUses,
-      h('div', { class: 'wrap' }, chip(t('singleUse'), s.single, () => set({ single: !s.single })), chip(t('activeOffer'), s.active, () => set({ active: !s.active }))),
+      checkbox(t('singleUse'), s.single, v => set({ single: v })), checkbox(t('activeOffer'), s.active, v => set({ active: v })),
       button(t('save'), save, { icon: 'checkmark' }),
       o && button(t(o.active ? 'hide' : 'show'), () => run(() => put('/admin/offers/' + o.id + '/active', { active: !o.active }), { rerender: false }).then(ok => ok && done()), { variant: 'light' }),
       button(t('back'), done, { variant: 'light' })),

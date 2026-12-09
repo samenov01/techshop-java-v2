@@ -108,10 +108,14 @@ function renderChrome() {
     if (key === 'orders' && isAdmin()) [key, name] = ['adminPanel', 'settings-outline'];
     const selected = route.page === key && first;
     return h('button', { class: 'tab' + (selected ? ' active' : ''), role: 'tab', 'aria-selected': String(selected), onclick: () => root({ page: key }) },
-      h('span', { class: 'tab-icon' }, icon(name, 21), key === 'cart' && shop.cartCount > 0 && h('span', { class: 'badge' }, shop.cartCount)),
+      h('span', { class: 'tab-icon' }, icon(selected ? name.replace(/-outline$/, '') : name, 24), key === 'cart' && shop.cartCount > 0 && h('span', { class: 'badge' }, shop.cartCount)),
       h('span', { class: 'tab-text' }, t(key === 'adminPanel' ? 'adminTab' : key)));
   }));
 }
+
+/** Scroll edge: the navigation bar's hairline shows only while content sits beneath it. */
+const screensEl = document.getElementById('screens');
+screensEl?.addEventListener('scroll', () => document.getElementById('header')?.classList.toggle('scrolled', screensEl.scrollTop > 2), { passive: true });
 
 /** iOS large-title behaviour: while the screen's own h1 is visible the small header title stays hidden, then fades in on scroll. */
 let headingObserver;

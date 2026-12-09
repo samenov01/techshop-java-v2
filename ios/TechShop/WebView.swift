@@ -19,7 +19,7 @@ struct WebView: UIViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         web.isOpaque = false
-        web.backgroundColor = UIColor(red: 0xFA / 255, green: 0xFB / 255, blue: 0xF7 / 255, alpha: 1)
+        web.backgroundColor = .systemGroupedBackground   // matches the page background in light and dark
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.bounces = false
         web.allowsBackForwardNavigationGestures = false

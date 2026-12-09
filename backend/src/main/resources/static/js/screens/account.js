@@ -105,7 +105,7 @@ export function profile() {
         shop.summary = null;
         await refreshCounters();
         root({ page: 'home' });
-      }, { variant: 'light', icon: 'log-out-outline' }),
+      }, { variant: 'danger', icon: 'log-out-outline' }),
     );
   };
   draw();
