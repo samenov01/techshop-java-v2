@@ -9,7 +9,6 @@ export const shop = {
   meta: null,          // categories, cities, brands, rules, levels
   cartCount: 0,
   favorites: new Set(),
-  compare: [],
   city: localStorage.getItem('techshop.city') || 'Алматы',
   screens: {},
   routes: [{ page: 'home' }],
@@ -20,8 +19,8 @@ export const isAdmin = () => shop.user?.role === 'admin';
 const NEED_LOGIN = new Set(['checkout', 'addresses', 'loyalty', 'notifications', 'orders', 'order', 'ticket', 'support', 'myReturns',
   'return', 'requestReturn', 'personalOffers']);
 const NO_TABS = new Set(['signIn', 'checkout', 'addresses', 'editProduct']);
-const ADMIN_ONLY = new Set(['dashboard', 'manageProducts', 'editProduct', 'warehouse', 'manageOrders', 'deliveryBoard', 'customers',
-  'adminReviews', 'offers', 'bonusSystem', 'loyaltyLevels', 'returnsTitle', 'returnAdmin', 'compensations', 'financeTitle', 'auditLog', 'settings']);
+const ADMIN_ONLY = new Set(['dashboard', 'manageProducts', 'editProduct', 'warehouse', 'manageOrders', 'customers',
+  'adminReviews', 'offers', 'bonusSystem', 'loyaltyLevels', 'returnsTitle', 'returnAdmin', 'compensations', 'financeTitle', 'auditLog']);
 const TABS = [['home', 'home-outline'], ['catalog', 'grid-outline'], ['cart', 'bag-outline'], ['orders', 'receipt-outline'], ['profile', 'person-outline']];
 
 export const active = () => shop.routes[shop.routes.length - 1];
@@ -57,8 +56,7 @@ export async function run(action, { message, rerender = true } = {}) {
 }
 
 export async function refreshCounters() {
-  const tasks = [get('/cart').then(c => (shop.cartCount = c.count)), get('/favorites').then(f => (shop.favorites = new Set(f))),
-    get('/compare').then(c => (shop.compare = c))];
+  const tasks = [get('/cart').then(c => (shop.cartCount = c.count)), get('/favorites').then(f => (shop.favorites = new Set(f)))];
   if (token.get()) {
     tasks.push(get('/account/summary').then(s => { shop.summary = s; shop.user = s.user; }).catch(e => {
       if (e.status === 401) { shop.user = null; shop.summary = null; }
@@ -91,16 +89,15 @@ export function changeLanguage(lang) {
 function renderChrome() {
   const route = active();
   const header = document.getElementById('header');
-    const first = shop.routes.length === 1;
+  const first = shop.routes.length === 1;
+  // The home screen has no navigation bar: only the status-bar strip stays, so content starts higher.
+  const bare = first && route.page === 'home';
+  header.classList.toggle('bare', bare);
+  document.getElementById('screens')?.classList.toggle('bare', bare);
   fill(header,
     !first && iconButton(t('back'), 'chevron-back', back),
-    first && route.page === 'home'
-      ? h('button', { class: 'brand', onclick: () => root({ page: 'home' }) }, h('img', { src: '/img/icon.png', alt: '' }), 'TechShop')
-      : h('div', { class: 'header-label', id: 'header-label' }, route.title || t(route.page === 'adminPanel' ? 'adminTab' : route.page)),
-    h('div', { class: 'header-actions' },
-      shop.user && iconButton(t('notifications'), (shop.summary?.unreadNotifications ? 'notifications' : 'notifications-outline'),
-        () => open({ page: 'notifications' })),
-      route.page !== 'cart' && iconButton(t('cart'), 'bag-outline', () => root({ page: 'cart' }))),
+    !bare && h('div', { class: 'header-label', id: 'header-label' }, route.title || t(route.page === 'adminPanel' ? 'adminTab' : route.page)),
+    h('div', { class: 'header-actions' }),
   );
   const bar = document.getElementById('tabbar');
   bar.hidden = NO_TABS.has(route.page);
@@ -108,7 +105,8 @@ function renderChrome() {
     if (key === 'orders' && isAdmin()) [key, name] = ['adminPanel', 'settings-outline'];
     const selected = route.page === key && first;
     return h('button', { class: 'tab' + (selected ? ' active' : ''), role: 'tab', 'aria-selected': String(selected), onclick: () => root({ page: key }) },
-      h('span', { class: 'tab-icon' }, icon(selected ? name.replace(/-outline$/, '') : name, 24), key === 'cart' && shop.cartCount > 0 && h('span', { class: 'badge' }, shop.cartCount)),
+      h('span', { class: 'tab-icon' }, icon(selected ? name.replace(/-outline$/, '') : name, 24), key === 'cart' && shop.cartCount > 0 && h('span', { class: 'badge' }, shop.cartCount),
+        key === 'profile' && shop.summary?.unreadNotifications > 0 && h('span', { class: 'badge badge-dot', 'aria-label': t('notifications') })),
       h('span', { class: 'tab-text' }, t(key === 'adminPanel' ? 'adminTab' : key)));
   }));
 }
@@ -148,7 +146,7 @@ export async function render() {
     if (page.startsWith('admin') || route.admin || ADMIN_ONLY.has(page)) { if (!isAdmin()) throw new Error('adminOnly'); }
     const node = await screen(route, content);
     if (id !== renderId) return;
-        content.replaceChildren(node);
+    content.replaceChildren(node);
     tuckHeader(content);
   } catch (e) {
     if (id !== renderId) return;

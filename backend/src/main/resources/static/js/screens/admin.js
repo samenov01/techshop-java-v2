@@ -9,11 +9,13 @@ import { specDefs } from '../specs.js';
 import { value, orderRow } from './orders.js';
 import { ticketRow, returnRow, TICKET_STATUSES, RETURN_STATUSES } from './account.js';
 
-export const ADMIN_PAGES = ['dashboard', 'manageProducts', 'warehouse', 'manageOrders', 'deliveryBoard', 'customers', 'adminReviews',
-  'support', 'offers', 'bonusSystem', 'loyaltyLevels', 'returnsTitle', 'compensations', 'financeTitle', 'notifications', 'auditLog', 'settings'];
-const TILE_ICONS = ['stats-chart-outline', 'cube-outline', 'file-tray-stacked-outline', 'receipt-outline', 'car-outline', 'people-outline',
-  'star-outline', 'chatbubbles-outline', 'pricetags-outline', 'wallet-outline', 'trophy-outline', 'return-down-back-outline',
-  'gift-outline', 'cash-outline', 'notifications-outline', 'document-text-outline', 'settings-outline'];
+/** Admin menu in iOS Settings groups: analytics, sales, people, marketing. */
+const ADMIN_GROUPS = [
+  [['dashboard', 'stats-chart-outline'], ['financeTitle', 'cash-outline']],
+  [['manageOrders', 'receipt-outline'], ['manageProducts', 'cube-outline'], ['warehouse', 'file-tray-stacked-outline']],
+  [['customers', 'people-outline'], ['support', 'chatbubbles-outline'], ['adminReviews', 'star-outline'], ['returnsTitle', 'return-down-back-outline']],
+  [['offers', 'pricetags-outline'], ['loyaltyLevels', 'wallet-outline'], ['auditLog', 'document-text-outline']],
+];
 
 const tr = (key, fallback) => (has(key) ? t(key) : fallback ?? key);
 const choices = (values, current, onPick, labelOf = v => tr(v)) =>
@@ -89,17 +91,13 @@ export async function adminPanel() {
   const d = await get('/admin/dashboard', { period: 'today' });
   const counters = { manageOrders: d.statuses?.new, support: d.freshTickets, adminReviews: d.unanswered, warehouse: d.lowStock.length + d.outOfStock.length, returnsTitle: d.returns };
   return frag(
-        title(t('adminPanel')),
-    section(tr('period_today', t('today'))),
+    title(t('adminPanel')),
     h('div', { class: 'cols' },
-      h('div', { class: 'stat' }, muted(t('revenueTitle')), h('b', null, money(d.money.revenue))),
-      h('div', { class: 'stat' }, muted(t('ordersCount')), h('b', null, d.orders)),
-      h('div', { class: 'stat' }, muted(t('newTickets')), h('b', null, d.freshTickets)),
-      h('div', { class: 'stat' }, muted(t('outOfStock')), h('b', null, d.outOfStock.length))),
-    h('div', { class: 'grid' }, ADMIN_PAGES.map((page, i) => h('button', { class: 'admin-tile pressable', onclick: () => open({ page }) },
-      icon(TILE_ICONS[i], 26, 'var(--leaf)'), h('span', { class: 'strong' }, t(page)),
-      counters[page] > 0 && h('span', { class: 'badge static' }, counters[page])))),
-    button(t('storefront'), () => root({ page: 'home' }), { variant: 'light', icon: 'storefront-outline' }),
+      h('div', { class: 'stat' }, muted(t('revenueTitle') + ' · ' + tr('period_today', t('today'))), h('b', null, money(d.money.revenue))),
+      h('div', { class: 'stat' }, muted(t('ordersCount')), h('b', null, d.orders))),
+    ADMIN_GROUPS.map(rows => panel(rows.map(([page, name]) => h('button', { class: 'list-row', onclick: () => open({ page }) },
+      h('span', { class: 'row-icon' }, icon(name, 20)), h('span', { class: 'grow body' }, t({ loyaltyLevels: 'bonusSystem', manageOrders: 'orders' }[page] || page)),
+      counters[page] > 0 && h('span', { class: 'badge static' }, counters[page]), icon('chevron-forward', 18))))),
   );
 }
 
@@ -130,15 +128,13 @@ export async function dashboard(route) {
     title(t('dashboard')),
     picker,
     !d.orders && muted(t('noOrdersYet')),
-    h('div', { class: 'cols' }, [['revenueTitle', money(m.revenue)], ['grossProfit', money(m.grossProfit)], ['averageCheck', money(m.averageCheck)],
-      ['ordersCount', d.orders], ['customersCount', d.customers], ['newCustomersCount', d.newCustomers], ['unitsSoldShort', m.units],
-      ['averageRating', d.rating == null ? '—' : pct(d.rating)]].map(([k, v]) => h('div', { class: 'stat' }, muted(t(k)), h('b', null, v)))),
+    h('div', { class: 'cols' }, [['revenueTitle', money(m.revenue)], ['grossProfit', money(m.grossProfit)], ['ordersCount', d.orders],
+      ['averageCheck', money(m.averageCheck)]].map(([k, v]) => h('div', { class: 'stat' }, muted(t(k)), h('b', null, v)))),
     panel(section(t('revenueTrend')),
       chart('line', series.map(s => shortKey(s.key)), [
         { label: t('revenueTitle'), data: series.map(s => s.revenue), fill: false },
         { label: t('grossProfit'), data: series.map(s => s.gross), fill: false },
       ], { money: true })),
-    panel(section(t('salesTrend')), chart('bar', series.map(s => shortKey(s.key)), [{ label: t('ordersCount'), data: series.map(s => s.orders) }])),
     h('div', { class: 'chart-cols' },
       panel(section(t('orderStatuses')), Object.keys(d.statuses).length
         ? chart('doughnut', Object.keys(d.statuses).map(k => tr(k + 'Orders', tr(k))), [{ label: t('orderStatuses'), data: Object.values(d.statuses) }])
@@ -150,12 +146,8 @@ export async function dashboard(route) {
       ? chart('bar', d.top.map(p => p.name.length > 20 ? p.name.slice(0, 19) + '…' : p.name), [{ label: t('unitsSoldShort'), data: d.top.map(p => p.units) }],
         { horizontal: true, height: 60 + d.top.length * 32 })
       : muted(t('noOrdersYet'))),
-    h('div', { class: 'chart-cols' },
-      panel(section(t('ratingDistribution')), chart('bar', d.ratingSpread.map((_, i) => '★ ' + (i + 1)), [{ label: t('adminReviews'), data: d.ratingSpread }])),
-      panel(section(t('loyaltyTiers')), chart('doughnut', d.tiers.map(r => localName(r)), [{ label: t('customersCount'), data: d.tiers.map(r => r.count) }]))),
-    panel([['negativeReviews', d.negative, 'adminReviews'], ['unansweredReviews', d.unanswered, 'adminReviews'], ['newTickets', d.freshTickets, 'support'],
-      ['openTickets', d.openTickets, 'support'], ['returnsCount', d.returns, 'returnsTitle'], ['promoUses', d.promoUses, 'offers'],
-      ['lowStock', d.lowStock.length, 'warehouse'], ['outOfStock', d.outOfStock.length, 'warehouse']].map(([k, v, page]) =>
+    panel([['unansweredReviews', d.unanswered, 'adminReviews'], ['openTickets', d.openTickets, 'support'], ['returnsCount', d.returns, 'returnsTitle'],
+      ['lowStock', d.lowStock.length, 'warehouse']].map(([k, v, page]) =>
       h('button', { class: 'list-row', onclick: () => open({ page }) }, h('span', { class: 'grow body' }, t(k)), h('b', null, v), icon('chevron-forward', 16, 'var(--muted)')))),
   );
   flushCharts();
@@ -348,30 +340,12 @@ export async function manageOrders(route) {
   const list = await get('/admin/orders', { stage: route.stage || '', q: route.q || '' });
   const search = searchBox(t('searchOrders'), { value: route.q });
   search.input.addEventListener('change', e => { route.q = e.target.value; render(); });
-  const revenue = list.reduce((n, o) => n + (o.status === 'completed' && o.payment === 'paid' ? o.total : 0), 0);
   return frag(
     title(t('manageOrders')),
-    panel(muted(t('revenue')), h('div', { class: 'price' }, money(revenue))),
     search,
     filters(STAGES, route.stage, v => { route.stage = route.stage === v ? '' : v; render(); }),
     !list.length && empty('receipt-outline', t('emptyOrders')),
-    list.map(o => orderRow(o, true)),
-  );
-}
-
-export async function deliveryBoard(route) {
-  const list = await get('/admin/orders');
-  const active = STAGES.filter(s => list.some(o => o.stage === s));
-  const rows = list.filter(o => !route.stage || o.stage === route.stage);
-  return frag(
-    title(t('deliveryBoard')),
-    filters(active, route.stage, v => { route.stage = route.stage === v ? '' : v; render(); }, v => t(v) + ' · ' + list.filter(o => o.stage === v).length),
-    panel(rows.map(o => h('button', { class: 'list-row', onclick: () => open({ page: 'order', id: o.id }) },
-      icon(o.method === 'pickup' ? 'storefront-outline' : 'car-outline', 22, 'var(--leaf)'),
-      h('div', { class: 'grow stack tight' },
-        h('div', { class: 'spread' }, h('span', { class: 'strong' }, '#' + o.id + ' · ' + cityName(o.city)), status(t(o.stage), o.stage === 'cancelled')),
-        muted(o.buyer + ' · ' + dateLabel(o.eta))),
-      icon('chevron-forward', 18, 'var(--muted)')))),
+    list.length > 0 && panel(list.map(o => orderRow(o, true))),
   );
 }
 
@@ -584,15 +558,13 @@ async function bonusSettings() {
     }));
 }
 
-export async function bonusSystem() {
-  return frag(title(t('bonusSystem')), await bonusSettings(), muted(t('loyaltyTerms')));
-}
-
 export async function loyaltyLevels(route) {
   const data = route.data ||= await get('/admin/loyalty');
   const keys = [['code', 'levelCode'], ['nameRu', 'nameRu'], ['nameKk', 'nameKk'], ['nameEn', 'nameEn'], ['threshold', 'threshold'], ['rate', 'ratePercent']];
   return frag(
-    title(t('loyaltyLevels')),
+    title(t('bonusSystem')),
+    await bonusSettings(),
+    section(t('loyaltyLevels')),
     panel(checkbox(t('levelsOn'), data.enabled, v => { data.enabled = v; })),
     data.levels.map((l, i) => panel(
       section((localName(l) || l.code || t('addLevel')) + ' · ' + (l.rate ?? 0) + '%'),
@@ -670,7 +642,7 @@ export async function compensations(route) {
   );
 }
 
-// ---------------------------------------------------------------- audit & settings
+// ---------------------------------------------------------------- audit log
 
 export async function auditLog(route) {
   const all = await get('/admin/audit', { action: route.action || '', entity: route.entity || '', q: route.q || '' });
@@ -691,18 +663,5 @@ export async function auditLog(route) {
       h('div', { class: 'body' }, tr('entity_' + r.entity, r.entity) + (r.entityId ? ' #' + r.entityId : '')),
       (r.oldValue || r.newValue) && h('div', { class: 'body pre' }, r.oldValue == null ? auditValue(r.newValue) : auditValue(r.oldValue) + ' → ' + auditValue(r.newValue)),
       r.reason && muted(r.reason))))),
-  );
-}
-
-export async function settings() {
-  const products = await get('/admin/products');
-  return frag(
-    title(t('settings')),
-    panel(
-      value(t('databaseInfo'), 'MySQL · Spring Data JPA'),
-      value(t('catalog'), products.length),
-      value('API', location.origin + '/api'),
-      muted('Java 21 · Spring Boot · Spring Security · Flyway · Chart.js')),
-    button(t('profile'), () => open({ page: 'profile' }), { variant: 'light', icon: 'person-outline' }),
   );
 }

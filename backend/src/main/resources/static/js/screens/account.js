@@ -54,9 +54,8 @@ export function signIn(route) {
       title(t('account')),
       panel(
         h('div', { class: 'wrap', role: 'tablist' }, chip(t('signIn'), !signup, () => { signup = false; draw(); }), chip(t('signUp'), signup, () => { signup = true; draw(); })),
-        muted(t(signup ? 'signUpHint' : 'signInHint')),
         form),
-      !signup && panel(section(t('demoAccounts')), muted(t('demoAccountsHint')),
+      !signup && panel(section(t('demoAccounts')),
         demo('demo@techshop.local', 'Demo12345'), demo('admin@techshop.local', 'Admin12345')),
     );
   };
@@ -66,10 +65,18 @@ export function signIn(route) {
 
 // ---------------------------------------------------------------- profile
 
-const LINKS = [['chooseCity', 'location-outline'], ['compare', 'git-compare-outline'], ['compatibility', 'hardware-chip-outline'],
-  ['myReturns', 'return-down-back-outline'], ['personalOffers', 'pricetag-outline'], ['favorites', 'heart-outline'], ['orders', 'receipt-outline'],
-  ['addresses', 'map-outline'], ['loyalty', 'wallet-outline'], ['coupons', 'ticket-outline'], ['notifications', 'notifications-outline'],
-  ['support', 'help-circle-outline']];
+/** Profile menu, grouped the way iOS Settings groups related rows. */
+const GROUPS = [
+  [['orders', 'receipt-outline'], ['favorites', 'heart-outline'], ['addresses', 'map-outline']],
+  [['loyalty', 'wallet-outline'], ['coupons', 'ticket-outline'], ['notifications', 'notifications-outline']],
+  [['myReturns', 'return-down-back-outline'], ['support', 'help-circle-outline']],
+];
+
+const menuRow = ([page, name]) => h('button', { class: 'list-row', onclick: () => open({ page }) },
+  h('span', { class: 'row-icon' }, icon(name, 20)), h('span', { class: 'grow body' }, t(page)),
+  page === 'loyalty' && shop.summary && h('span', { class: 'muted' }, money(shop.summary.balance ?? 0)),
+  page === 'notifications' && shop.summary?.unreadNotifications > 0 && h('span', { class: 'badge static' }, shop.summary.unreadNotifications),
+  icon('chevron-forward', 18));
 
 export function profile() {
   const user = shop.user;
@@ -77,27 +84,22 @@ export function profile() {
   const draw = (edit = false) => {
     const name = field(t('name'), { value: user?.name, maxlength: 60 });
     const phone = field(t('phone'), { value: user?.phone, type: 'tel', maxlength: 30 });
-    fill(box, 
-      panel(
-        h('div', { class: 'spread' }, title(user?.name ?? t('profile')),
-          user && !edit && iconButton(t('edit'), 'create-outline', () => draw(true))),
-        user ? frag(
-          edit ? frag(name, phone, button(t('save'), async () => {
+    fill(box,
+      title(t('profile')),
+      user
+        ? panel(edit
+          ? frag(name, phone, button(t('save'), async () => {
             const saved = await run(() => put('/auth/me', { name: name.input.value.trim(), phone: phone.input.value.trim() }), { message: t('saved') });
             if (saved) shop.user = saved;
-          }), button(t('back'), () => draw(false), { variant: 'light' })) : null,
-          h('div', { class: 'body' }, user.email + (user.phone ? ' · ' + user.phone : '')),
-          h('div', { class: 'wrap' }, status(t('loyalty') + ' · ' + money(shop.summary?.balance ?? 0)),
-            shop.summary?.loyalty?.enabled && status(localName(shop.summary.loyalty.level) + ' · ' + shop.summary.loyalty.rate + '%'))) :
-          button(t('signIn') + ' / ' + t('signUp'), () => open({ page: 'signIn' }))),
-      panel(LINKS.map(([page, name]) => h('button', { class: 'list-row', onclick: () => open({ page }) },
-        icon(name), h('span', { class: 'grow strong' }, t(page === 'chooseCity' ? 'city' : page) + (page === 'chooseCity' ? ' · ' + cityName(shop.city) : '')),
-        page === 'notifications' && shop.summary?.unreadNotifications > 0 && h('span', { class: 'badge static' }, shop.summary.unreadNotifications),
-        icon('chevron-forward', 18, 'var(--muted)')))),
-      isAdmin() && panel(section(t('manage')), button(t('adminPanel'), () => root({ page: 'adminPanel' }), { variant: 'light', icon: 'settings-outline' })),
+          }), button(t('cancel'), () => draw(false), { variant: 'light' }))
+          : h('button', { class: 'list-row', onclick: () => draw(true) },
+            h('span', { class: 'avatar' }, (user.name || user.email).trim().charAt(0).toUpperCase()),
+            h('span', { class: 'grow stack tight' }, strong(user.name), muted(user.email)), icon('chevron-forward', 18)))
+        : panel(muted(t('signInHint')), button(t('signIn'), () => open({ page: 'signIn' }))),
+      user && GROUPS.map(rows => panel(rows.map(menuRow))),
+      !user && panel(menuRow(['favorites', 'heart-outline'])),
       panel(section(t('language')),
-        h('div', { class: 'wrap' }, ['ru', 'kk', 'en'].map((l, i) => chip(['Русский', 'Қазақша', 'English'][i], language() === l, () => changeLanguage(l)))),
-        muted(t('appVersion'))),
+        h('div', { class: 'wrap' }, ['ru', 'kk', 'en'].map((l, i) => chip(['Русский', 'Қазақша', 'English'][i], language() === l, () => changeLanguage(l))))),
       user && button(t('signOut'), async () => {
         try { await post('/auth/logout'); } catch { /* the token is dropped locally anyway */ }
         token.set(null);
@@ -105,7 +107,7 @@ export function profile() {
         shop.summary = null;
         await refreshCounters();
         root({ page: 'home' });
-      }, { variant: 'danger', icon: 'log-out-outline' }),
+      }, { variant: 'danger' }),
     );
   };
   draw();
@@ -145,8 +147,7 @@ export function loyaltySummary(v, limit) {
       h('div', { style: { width: Math.round(100 * v.progress) + '%' } })),
     v.next ? value(t('toNextLevel').replace('{level}', localName(v.next)), money(v.toNext)) : h('div', { class: 'body' }, t('maxLevel')),
     limit !== undefined && value(t('redeemableNow'), money(limit)),
-    (shop.summary?.balance ?? 0) < 0 && muted(t('bonusDebt')),
-    muted(t('loyaltyTerms')));
+    (shop.summary?.balance ?? 0) < 0 && muted(t('bonusDebt')));
 }
 
 export async function loyalty() {
@@ -207,40 +208,28 @@ function offerAmount(o) {
 }
 const offerTerms = o => [o.minimum ? t('fromAmount') + ' ' + money(o.minimum) : t('noMinimum'), o.ends && t('validUntil') + ' ' + dateLabel(o.ends)].filter(Boolean).join(' · ');
 
+function couponCard(o) {
+  return panel(
+    h('div', { class: 'spread' }, h('span', { class: 'section', style: { userSelect: 'all' } }, o.code ?? o.title),
+      o.code && h('button', { class: 'chip', 'aria-label': t('copyCode') + ' ' + o.code, onclick: () => navigator.clipboard?.writeText(o.code).then(() => toast(t('copied'))) }, icon('copy-outline', 16))),
+    strong(offerAmount(o)),
+    muted(offerTerms(o)));
+}
+
+/** Public promo codes plus the shopper's personal offers in one list. */
 export async function coupons() {
-  const offers = (await get('/catalog/offers')).filter(o => o.code && !o.userId && o.available);
+  const [all, personal] = await Promise.all([get('/catalog/offers'), shop.user ? get('/account/personal-offers') : []]);
+  const offers = [...personal.filter(o => o.available), ...all.filter(o => o.code && !o.userId && o.available)];
   return frag(
     title(t('coupons')),
     !offers.length && empty('ticket-outline', t('emptyList')),
-    offers.map(o => panel(
-      h('div', { class: 'spread' }, h('span', { class: 'section', style: { userSelect: 'all' } }, o.code),
-        h('button', { class: 'chip', 'aria-label': t('copyCode') + ' ' + o.code, onclick: () => navigator.clipboard?.writeText(o.code).then(() => toast(t('copied'))) }, icon('copy-outline', 16))),
-      o.title && o.title !== o.code && h('div', { class: 'body' }, o.title),
-      strong(offerAmount(o)),
-      muted(offerTerms(o)))),
-  );
-}
-
-export async function personalOffers() {
-  const offers = await get('/account/personal-offers');
-  const target = o => (o.itemScope === 'category' ? t(o.itemTarget) : o.itemTarget || t('all'));
-  return frag(
-    title(t('personalOffers')),
-    !offers.length && empty('pricetag-outline', t('emptyList'), muted(t('personalOffersHint'))),
-    offers.map(o => panel(
-      h('div', { class: 'section', style: { userSelect: 'all' } }, o.code ?? o.title),
-      h('div', { class: 'body' }, o.title),
-      h('div', { class: 'body' }, t('appliesTo') + ' · ' + target(o)),
-      h('div', { class: 'body' }, t('used') + ' · ' + o.uses + ' / ' + (o.perUserLimit ? 1 : o.maxUses || '∞')),
-      strong(offerAmount(o)),
-      muted(offerTerms(o)),
-      !o.available && status(t('unavailable').replace(/\.$/, ''), true))),
+    offers.map(couponCard),
   );
 }
 
 // ---------------------------------------------------------------- support
 
-const TOPICS = ['product', 'delivery', 'payment', 'bonuses', 'coupons', 'return', 'warranty', 'other'];
+const TOPICS = ['other', 'product', 'delivery', 'payment', 'bonuses', 'coupons', 'return', 'warranty'];
 export const TICKET_STATUSES = ['new', 'inProgress', 'awaitingCustomer', 'resolved', 'closed'];
 export const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 
@@ -263,13 +252,12 @@ export async function support(route) {
     panel(['faqDelivery', 'faqPay', 'faqReturn'].map(k => h('div', { class: 'body' }, t(k)))),
     panel(
       section(t('supportCenter')),
-      muted(t('newTickets') + ' · ' + list.filter(r => r.status === 'new').length + ' · ' + t('unreadMessages') + ' · ' + list.reduce((n, r) => n + r.unread, 0)),
       !list.length && muted(t('emptyList')),
       list.map(r => ticketRow(r))),
     panel(
       section(t('newTicket')),
-      choices(TOPICS, form.topic, v => { form.topic = v; render(); }, 'topic_'),
-      h('div', { class: 'wrap' }, chip(t('general'), !form.orderId, () => { form.orderId = null; render(); }),
+      filters(TOPICS, form.topic, v => { form.topic = v; render(); }, 'topic_'),
+      orders.length > 0 && h('div', { class: 'rail chips' }, chip(t('general'), !form.orderId, () => { form.orderId = null; render(); }),
         orders.slice(0, 12).map(o => chip('#' + o.id, form.orderId === o.id, () => { form.orderId = o.id; render(); }))),
       body,
       button(t('send'), async () => {
@@ -290,8 +278,8 @@ export async function ticket(route) {
   const update = change => run(() => put('/admin/tickets/' + item.id, change));
   return frag(
     panel(
-      h('div', { class: 'strong' }, '#' + item.id + ' · ' + item.customer + ' · ' + label('topic_', item.topic)),
-      h('div', { class: 'wrap' }, status(label('ticket_', item.status)), status(label('priority_', item.priority), item.priority === 'urgent')),
+      h('div', { class: 'strong' }, '#' + item.id + (admin ? ' · ' + item.customer : '') + ' · ' + label('topic_', item.topic)),
+      h('div', { class: 'wrap' }, status(label('ticket_', item.status)), admin && status(label('priority_', item.priority), item.priority === 'urgent')),
       item.orderId && chip(t('order') + ' #' + item.orderId, false, () => open({ page: 'order', id: item.orderId })),
       admin && frag(
         chip(t('customer'), false, () => open({ page: 'customers', id: item.userId })),

@@ -10,9 +10,6 @@ Object.assign(shop.screens, {
   catalog: store.catalog,
   favorites: store.catalog,
   product: store.product,
-  chooseCity: store.chooseCity,
-  compare: store.compareScreen,
-  compatibility: store.compatibility,
 
   cart: orders.cart,
   checkout: orders.checkout,
@@ -25,7 +22,7 @@ Object.assign(shop.screens, {
   loyalty: account.loyalty,
   notifications: account.notifications,
   coupons: account.coupons,
-  personalOffers: account.personalOffers,
+  personalOffers: account.coupons,
   support: route => (isAdmin() ? admin.adminSupport(route) : account.support(route)),
   ticket: account.ticket,
   myReturns: account.myReturns,
@@ -40,16 +37,14 @@ Object.assign(shop.screens, {
   editProduct: admin.editProduct,
   warehouse: admin.warehouse,
   manageOrders: admin.manageOrders,
-  deliveryBoard: admin.deliveryBoard,
   customers: admin.customers,
   adminReviews: admin.adminReviews,
   offers: admin.offers,
-  bonusSystem: admin.bonusSystem,
+  bonusSystem: admin.loyaltyLevels,
   loyaltyLevels: admin.loyaltyLevels,
   returnsTitle: admin.returnsTitle,
   compensations: admin.compensations,
   auditLog: admin.auditLog,
-  settings: admin.settings,
 });
 
 boot();

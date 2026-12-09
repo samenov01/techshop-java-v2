@@ -1,8 +1,8 @@
 // Cart, checkout with a server-side quote, order history and order details (Orders.tsx, CustomerForms.tsx, AccountScreens.tsx Receipt).
 import { get, post, put, del } from '../api.js';
-import { t, money, dateLabel, parseMoney, tenge, localName, pct } from '../i18n.js';
-import { h, fill, frag, icon, button, iconButton, chip, panel, section, title, muted, strong, productImage, field, empty, status,
-  sale, sheet, confirmSheet, toast, searchBox } from '../ui.js';
+import { t, money, dateLabel } from '../i18n.js';
+import { h, fill, frag, icon, button, iconButton, chip, panel, section, title, muted, strong, productImage, field, empty, status, checkbox,
+  sheet, confirmSheet, toast, searchBox } from '../ui.js';
 import { shop, open, root, back, run, isAdmin, cityName, setCity, render, showError, refreshCounters } from '../shop.js';
 
 const ADDRESS_KEYS = ['street', 'house', 'apartment', 'entrance', 'floor', 'note'];
@@ -62,74 +62,66 @@ export async function cart() {
   const setQuantity = (id, quantity) => run(() => (quantity > 0 ? put('/cart/' + id, { quantity }) : del('/cart/' + id)));
   return frag(
     title(t('cart')),
-    c.items.map(item => {
-      const discount = item.listPrice > item.unitPrice ? 100 - (100 * item.unitPrice) / item.listPrice : 0;
-      return panel(
-        h('button', { class: 'row', style: { textAlign: 'left' }, onclick: () => open({ page: 'product', id: item.productId }) },
-          productImage(item.image, 65, item.name),
-          h('div', { class: 'grow stack' }, strong(item.name),
-            h('div', { class: 'wrap' }, h('span', { class: 'muted' }, money(item.unitPrice)),
-              discount > 0 && h('span', { class: 'old-price' }, money(item.listPrice)), discount > 0 && sale('−' + pct(discount) + '%')))),
-        item.quantity > item.stock && muted(t('stock')),
-        h('div', { class: 'spread' },
-          h('div', { class: 'qty' },
-            iconButton(item.quantity === 1 ? t('remove') : t('less'), item.quantity === 1 ? 'trash-outline' : 'remove',
-              () => setQuantity(item.productId, item.quantity - 1)),
-            h('b', null, item.quantity),
-            iconButton(t('more'), 'add', () => setQuantity(item.productId, item.quantity + 1), { disabled: item.quantity >= item.stock })),
-          h('span', { class: 'price' }, money(item.unitPrice * item.quantity))));
-    }),
+    panel(c.items.map(item => h('div', { class: 'line-item' },
+      h('button', { class: 'row', style: { textAlign: 'left' }, onclick: () => open({ page: 'product', id: item.productId }) },
+        productImage(item.image, 64, item.name),
+        h('div', { class: 'grow stack tight' }, strong(item.name),
+          h('div', { class: 'wrap' }, h('span', { class: 'muted' }, money(item.unitPrice)),
+            item.listPrice > item.unitPrice && h('span', { class: 'old-price' }, money(item.listPrice))))),
+      item.quantity > item.stock && h('div', { class: 'warn-text' }, t('stock')),
+      h('div', { class: 'spread' },
+        h('div', { class: 'qty' },
+          iconButton(item.quantity === 1 ? t('remove') : t('less'), item.quantity === 1 ? 'trash-outline' : 'remove',
+            () => setQuantity(item.productId, item.quantity - 1)),
+          h('b', null, item.quantity),
+          iconButton(t('more'), 'add', () => setQuantity(item.productId, item.quantity + 1), { disabled: item.quantity >= item.stock })),
+        h('span', { class: 'strong' }, money(item.unitPrice * item.quantity)))))),
     panel(
       c.autoDiscount > 0 && value(t('autoDiscount'), '−' + money(c.autoDiscount)),
-      h('div', { class: 'spread' }, section(t('subtotal')), h('span', { class: 'price' }, money(c.goods))),
-      button(t('checkout'), () => open({ page: shop.user ? 'checkout' : 'signIn', then: 'checkout' }), { icon: 'arrow-forward' }),
-      button(t('clearCart'), () => confirmSheet(t('clearCart'), '', t('remove'), () => run(() => del('/cart'))), { variant: 'light' }),
-      muted(t('demoInfo'))),
+      value(t('subtotal'), money(c.goods), true),
+      button(t('checkout'), () => open({ page: shop.user ? 'checkout' : 'signIn', then: 'checkout' }))),
   );
 }
 
 // ---------------------------------------------------------------- checkout
 
-const TENDERS = ['cash', 'cardDemo', 'installment', 'bonusPayment'];
+const TENDERS = ['cash', 'cardDemo'];
 
 export async function checkout(route) {
-  const form = (route.form ||= { method: 'courier', tender: 'cash', code: '', spend: '', addressId: null, pick: false, edit: false });
+  const form = (route.form ||= { method: 'courier', tender: 'cash', code: '', useBonus: false, addressId: null, pick: false, edit: false });
   const [items, addresses] = await Promise.all([get('/cart'), get('/addresses')]);
   if (!items.items.length) return empty('bag-outline', t('emptyCart'), muted(t('cartHint')), button(t('openCatalog'), () => root({ page: 'catalog' })));
   const local = addresses.filter(a => a.city === shop.city);
   if (!local.some(a => a.id === form.addressId)) form.addressId = (local.find(a => a.main) || local[0])?.id ?? null;
 
-  const input = () => ({
+  const input = spend => ({
     code: form.code.trim(), city: shop.city, method: form.method, tender: form.tender,
-    addressId: form.method === 'courier' ? form.addressId : null,
-    spend: form.spend.trim() ? parseMoney(form.spend) : 0,
+    addressId: form.method === 'courier' ? form.addressId : null, spend,
   });
 
   const root$ = h('div', { class: 'stack' });
   const summary = h('div', { class: 'stack' });
-  const bonusBox = h('div', { class: 'stack' });
+  const bonusBox = h('div');
   const couponNote = h('div', { 'aria-live': 'polite' });
   let timer;
   const refreshQuote = () => { clearTimeout(timer); timer = setTimeout(drawQuote, 250); };
 
   async function drawQuote() {
-    const data = input();
-    if (Number.isNaN(data.spend)) { fill(bonusBox, h('div', { class: 'sale', role: 'alert' }, t('invalidAmount'))); fill(summary); return; }
-    let base, q;
+    let base, q, data;
     try {
-      base = await post('/quote', { ...data, spend: 0 });
+      base = await post('/quote', input(0));
+      data = input(form.useBonus ? base.limit : 0);
       q = data.spend ? await post('/quote', data) : base;
     } catch (e) {
-      const text = e.code && t(e.code) !== e.code ? t(e.code) : t('error');
-      fill(bonusBox, base && limitInfo(base));
       fill(couponNote);
-      fill(summary, h('div', { class: 'sale', role: 'alert' }, text));
+      fill(summary, h('div', { class: 'warn-text', role: 'alert' }, e.code && t(e.code) !== e.code ? t(e.code) : t('error')));
       return;
     }
-    const blocked = (form.method === 'courier' && (form.edit || !form.addressId))
-      || (form.tender === 'bonusPayment' && (q.total !== 0 || !data.spend));
-    fill(bonusBox, limitInfo(base));
+    fill(bonusBox, base.limit > 0
+      ? checkbox(t('useBonuses') + ' · ' + money(base.limit), form.useBonus, v => { form.useBonus = v; drawQuote(); })
+      : null);
     fill(couponNote, data.code && q.discount > 0 && status(t('couponUsed') + ' · −' + money(q.discount)));
+    const blocked = form.method === 'courier' && (form.edit || !form.addressId);
     fill(summary,
       panel(
         value(t('goodsTotal'), money(q.goods)),
@@ -137,59 +129,47 @@ export async function checkout(route) {
         q.discount > 0 && value(t('couponUsed'), '−' + money(q.discount)),
         q.spend > 0 && value(t('spentBonus'), '−' + money(q.spend)),
         value(t('delivery'), q.fee ? money(q.fee) : t('free')),
-        q.earn + q.gift > 0 && value(t('bonusesOnDelivery'), '+' + money(q.earn + q.gift)),
         h('div', { class: 'divider' }),
         value(t('due'), money(q.total), true),
-        muted(t('eta') + ' · ' + dateLabel(q.eta)),
-        button(t('checkout') + ' · ' + money(q.total), async e => {
-          e.target.disabled = true;
-          try {
-            const order = await post('/orders', { checkout: data, signature: q.signature });
-            await refreshCounters();
-            toast(t('orderPlaced') !== 'orderPlaced' ? t('orderPlaced') : t('order') + ' #' + order.id);
-            root({ page: 'order', id: order.id });
-          } catch (err) {
-            showError(err);
-            e.target.disabled = false;
-            if (err.code === 'quoteChanged') drawQuote();
-          }
-        }, { disabled: blocked, icon: 'checkmark' }),
-      ),
+        q.earn + q.gift > 0 && value(t('bonusesOnDelivery'), '+' + money(q.earn + q.gift)),
+        muted(t('eta') + ' · ' + dateLabel(q.eta))),
+      button(t('placeOrder') + ' · ' + money(q.total), async e => {
+        e.currentTarget.disabled = true;
+        const target = e.currentTarget;
+        try {
+          const order = await post('/orders', { checkout: data, signature: q.signature });
+          await refreshCounters();
+          toast(t('orderPlaced'));
+          root({ page: 'order', id: order.id });
+        } catch (err) {
+          showError(err);
+          target.disabled = false;
+          if (err.code === 'quoteChanged') drawQuote();
+        }
+      }, { disabled: blocked }),
     );
-  }
-
-  function limitInfo(base) {
-    return frag(
-      muted(t('availableBonus') + ' · ' + money(base.limit)),
-      base.limit > 0 && chip(t('redeemMax') + ' · ' + money(base.limit), input().spend === base.limit, () => {
-        form.spend = tenge(base.limit);
-        draw();
-      }));
   }
 
   function draw() {
     const coupon = field(t('coupon'), { value: form.code, autocomplete: 'off', oninput: e => { form.code = e.target.value.toUpperCase(); e.target.value = form.code; refreshQuote(); } });
-    const spend = field(t('spend'), { value: form.spend, inputmode: 'decimal', oninput: e => { form.spend = e.target.value; refreshQuote(); } });
     fill(root$,
       title(t('checkoutTitle')),
-      h('div', { class: 'field-wrap' }, h('span', { class: 'field-label' }, t('deliveryCity')),
-        button(cityName(shop.city), () => { form.pick = !form.pick; draw(); }, { variant: 'light', icon: 'location-outline' })),
-      form.pick && cityPicker(shop.city, c => { setCity(c); form.pick = false; form.addressId = null; render(); }),
       panel(
         section(t('delivery')),
         h('div', { class: 'wrap' }, ['courier', 'pickup'].map(k => chip(t(k), form.method === k, () => { form.method = k; draw(); }))),
+        h('button', { class: 'list-row', 'aria-expanded': String(form.pick), onclick: () => { form.pick = !form.pick; draw(); } },
+          icon('location-outline'), h('span', { class: 'grow' }, muted(t('deliveryCity')), strong(cityName(shop.city))), icon('chevron-forward', 18)),
+        form.pick && cityPicker(shop.city, c => { setCity(c); form.pick = false; form.addressId = null; render(); }),
         form.method === 'courier' && frag(
           local.map(a => { const c = chip(formatAddress(a), a.id === form.addressId, () => { form.addressId = a.id; draw(); }); c.classList.add('multiline'); return c; }),
           form.edit
             ? addressEditor(null, saved => { form.edit = false; if (saved) form.addressId = saved.id; render(); })
             : button(t('newAddress'), () => { form.edit = true; draw(); }, { variant: 'light', icon: 'add' })),
-        form.method === 'pickup' && muted(t('pickupHint') !== 'pickupHint' ? t('pickupHint') : t('pickup') + ' · ' + cityName(shop.city)),
       ),
-      panel(coupon, couponNote, spend, bonusBox),
       panel(
         section(t('paymentMethod')),
         h('div', { class: 'wrap' }, TENDERS.map(k => chip(t(k), form.tender === k, () => { form.tender = k; draw(); }))),
-        muted(t('faqPay')),
+        coupon, couponNote, bonusBox,
       ),
       summary,
     );
@@ -206,16 +186,16 @@ export async function orders() {
   return frag(
     title(t('orders')),
     !list.length && empty('receipt-outline', t('emptyOrders'), button(t('openCatalog'), () => root({ page: 'catalog' }))),
-    list.map(o => orderRow(o)),
+    list.length > 0 && panel(list.map(o => orderRow(o))),
   );
 }
 
 export function orderRow(o, admin = false) {
-  return h('button', { class: 'panel pressable', style: { textAlign: 'left', width: '100%' }, onclick: () => open({ page: 'order', id: o.id, admin }) },
-    h('div', { class: 'spread' }, section(t('order') + ' #' + o.id), status(t(o.stage), o.stage === 'cancelled')),
-    muted(dateLabel(o.createdAt, true) + (admin && o.buyer ? ' · ' + o.buyer : '')),
-    muted(t(o.payment) + ' · ' + t(o.method) + ' · ' + cityName(o.city)),
-    h('div', { class: 'spread' }, h('span', { class: 'price' }, money(o.total)), icon('chevron-forward', 19, 'var(--muted)')));
+  return h('button', { class: 'list-row', onclick: () => open({ page: 'order', id: o.id, admin }) },
+    h('div', { class: 'grow stack tight' }, strong(t('order') + ' #' + o.id),
+      muted(dateLabel(o.createdAt, true) + (admin && o.buyer ? ' · ' + o.buyer : ''))),
+    h('div', { class: 'stack tight', style: { alignItems: 'flex-end' } }, strong(money(o.total)), status(t(o.stage), o.stage === 'cancelled')),
+    icon('chevron-forward', 18));
 }
 
 function reviewSheet(order, line) {
@@ -239,28 +219,6 @@ function reviewSheet(order, line) {
   });
 }
 
-const levelName = code => {
-  const level = shop.meta.levels?.find(l => l.code === code);
-  return level ? localName(level) : code ?? '—';
-};
-
-function savingsPanel(v) {
-  if (!v) return null;
-  const rows = [
-    ['originalPrice', v.original], ['autoDiscount', v.automatic], ['couponDiscount', v.coupon], ['bonusesSpent', v.bonusSpent],
-    ['deliveryCost', v.fee], ['actuallyPaid', v.paid], [v.purchaseBonusExpected ? 'bonusPurchaseExpected' : 'bonusPurchase', v.purchaseBonus],
-    ['bonusReview', v.reviewBonus], ['bonusPromo', v.campaignBonus], ['bonusCompensation', v.compensationBonus],
-    ['moneySaved', v.moneySaved], ['bonusesEarned', v.bonusEarned], ['potentialBenefit', v.potential],
-  ];
-  const r = shop.meta.rules;
-  return panel(
-    section(t('yourSavings')),
-    rows.filter(([, n]) => n !== 0).map(([k, n]) => value(t(k), n === null || n === undefined ? t('noData') : money(n))),
-    v.original === null && muted(t('oldOrderNote')),
-    v.rate !== null && h('div', { class: 'body' }, t('rateFixed').replace('{rate}', v.rate).replace('{level}', levelName(v.level))),
-    muted(t('bonusCaveat').replace('{min}', money(r.bonusMinimum)).replace('{cap}', money(r.bonusCap))));
-}
-
 export async function order(route) {
   const admin = isAdmin();
   const o = await get((admin ? '/admin/orders/' : '/orders/') + route.id);
@@ -276,9 +234,9 @@ export async function order(route) {
     panel(
       title(t('order') + ' #' + o.id),
       muted(dateLabel(o.createdAt, true) + (admin ? ' · ' + o.buyer : '')),
-      h('div', { class: 'wrap' }, status(t(o.stage), o.stage === 'cancelled'), status(t(o.payment), o.payment === 'unpaid'), t(o.status) !== t(o.stage) && status(t(o.status))),
+      h('div', { class: 'wrap' }, status(t(o.stage), o.stage === 'cancelled'), status(t(o.payment), o.payment === 'unpaid')),
       h('div', { class: 'body' }, t(o.method) + ' · ' + (o.address ? formatAddress(o.address) : cityName(o.city))),
-      muted(t('eta') + ' · ' + dateLabel(o.eta))),
+      o.stage !== 'cancelled' && !delivered && muted(t('eta') + ' · ' + dateLabel(o.eta))),
     panel(
       o.lines.map(l => h('div', { class: 'line-item' },
         h('button', { class: 'row', style: { textAlign: 'left' }, onclick: () => open({ page: 'product', id: l.productId }) },
@@ -300,13 +258,11 @@ export async function order(route) {
       h('div', { class: 'timeline' }, (o.stage === 'cancelled' ? o.history.map(x => x.stage) : o.route).map(stage =>
         h('div', { class: 'step' + (reached.has(stage) ? ' done' : '') }, h('span', { class: 'dot' }),
           h('div', null, strong(t(stage)), reached.has(stage) && muted(dateLabel(reached.get(stage), true))))))),
-    savingsPanel(o.savings),
-    o.payment === 'unpaid' && o.stage !== 'cancelled' && (mine || admin) && panel(
+    o.payment === 'unpaid' && o.stage !== 'cancelled' && (mine || admin) &&
       button(t('demoPay'), () => run(() => post(base + o.id + '/pay'), { message: t('paid') }), { icon: 'card-outline' }),
-      muted(t('demoInfo'))),
     admin && next && button(t('advanceTo') + ' · ' + t(next), () => run(() => post('/admin/orders/' + o.id + '/advance', { expected: o.stage }))),
     canCancel && (mine || admin) && button(t('cancelOrder'), () => confirmSheet(t('cancelOrder'), t('cancelPrompt'), t('confirmCancel'),
       () => run(() => post(base + o.id + '/cancel', { expected: o.stage }))), { variant: 'danger' }),
-    mine && button(t('support'), () => open({ page: 'support', orderId: o.id }), { variant: 'light', icon: 'help-circle-outline' }),
+    mine && h('button', { class: 'link tap center', onclick: () => open({ page: 'support', orderId: o.id }) }, t('orderHelp')),
   );
 }

@@ -10,3 +10,5 @@ DerivedData/
 *.iml
 .vscode/
 .env
+# Office lock files
+~$*
